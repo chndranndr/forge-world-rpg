@@ -1374,6 +1374,11 @@ test("world seed generation resolves a server profile without persisting a game"
         "status",
         "latency_ms",
         "finish_reason",
+        "phase",
+        "output_mode",
+        "schema_error_category",
+        "tool_error_category",
+        "run_outcome",
         "created_at",
         "updated_at",
       ].sort(),
@@ -1695,4 +1700,259 @@ test("started sessions keep the generator seed in their immutable snapshot", asy
   assert.deepEqual(after.scenario.seed, seed);
   const saved = await (await backend.get("/games/seed-snapshot-game")).json();
   assert.equal(saved.value.scenario.seed.premise, "Premis baru.");
+});
+
+test("artifact premise creates, starts, opens, and plays a free-text turn without authored quests or characters", async (t) => {
+  const artifactCandidate = {
+    title: "Ninth-Floor Relic",
+    description:
+      "An exhausted clerk uncovers an ancient sigil in an archive drawer.",
+    genre: "urban fantasy",
+    tone: "tense",
+    setting: "A rain-slicked corporate tower after midnight.",
+    worldRules:
+      "Every use of the sigil drains stamina and draws corporate wardens.",
+    openingHook:
+      "A violet pulse hums from the brass sigil inside your desk drawer as footsteps approach.",
+    player: { name: "Raka", role: "office worker", goal: "Survive the night" },
+    characters: [
+      {
+        name: "Sinta",
+        role: "night auditor",
+        description: "Collects sealed incident reports.",
+        personality: ["observant", "guarded"],
+        goal: "Keep the archive locked",
+      },
+    ],
+    goals: ["Understand what the sigil reacts to"],
+    milestones: ["Escape the ninth floor before dawn"],
+    tensions: ["Building security locks the elevator after midnight."],
+  };
+  const fixture = startFixture((record) => {
+    const userContent =
+      record.body?.messages?.find((entry) => entry.role === "user")?.content ??
+      "";
+    if (userContent.includes('"kind":"opening"')) {
+      return {
+        body: completion(
+          JSON.stringify({
+            narrative:
+              "Violet light threads across the desk blotter as the archive latch clicks.",
+            effects: [],
+            choices: [],
+          }),
+        ),
+      };
+    }
+    if (userContent.includes('"kind":"turn"')) {
+      return {
+        body: completion(
+          JSON.stringify({
+            narrative:
+              "You lift the warm brass sigil and slip into the stairwell before Sinta reaches the door.",
+            effects: [
+              {
+                type: "ADD_FACT",
+                text: "Raka pocketed the brass sigil and entered the stairwell.",
+                visibility: "public",
+              },
+            ],
+            choices: [],
+          }),
+        ),
+      };
+    }
+    if (
+      userContent.includes(
+        "office worker finds an artifact granting mystical power",
+      )
+    ) {
+      return { body: completion(JSON.stringify(artifactCandidate)) };
+    }
+    return { body: completion(narrative("Unexpected prompt.")) };
+  });
+  t.after(() => fixture.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Artifact seed",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: narratorPrompt.DEFAULT_NARRATOR_SYSTEM_PROMPT,
+    baseURL: `${fixture.origin()}/v1`,
+  });
+  await backend.saveKey(profile, "artifact-key");
+
+  const seedResponse = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", {
+      premise: "office worker finds an artifact granting mystical power",
+      mode: "guided",
+      profileId: profile.id,
+    }),
+  );
+  const seeded = await seedResponse.json();
+  assert.equal(seedResponse.status, 200, JSON.stringify(seeded));
+
+  const [draftsApi, validationApi] = await Promise.all([
+    vite.ssrLoadModule("/src/world-drafts.ts"),
+    vite.ssrLoadModule("/shared/validation.ts"),
+  ]);
+  const definition = draftsApi.buildSeededDraft(seeded.candidate, seeded.seed, {
+    id: "artifact-office-game",
+    updatedAt: "2026-10-29T00:00:00.000Z",
+  });
+  assert.deepEqual(validationApi.validateDefinition(definition), []);
+  assert.deepEqual(validationApi.validatePlayability(definition), []);
+  assert.equal(definition.questCatalog, undefined);
+  assert.deepEqual(definition.attributes, []);
+  assert.deepEqual(definition.resources, []);
+  assert.deepEqual(definition.items, []);
+
+  const session = await backend.startSession(definition, profile.id);
+  const opening = await backend.runAction(session.id, "opening");
+  assert.equal(opening.status, 202);
+  assert.equal(opening.run.status, "succeeded");
+  assert.deepEqual(opening.run.result.choices, []);
+
+  const turn = await backend.runAction(session.id, "turns", {
+    input: "I pocket the sigil and slip down the fire stairwell.",
+  });
+  assert.equal(turn.status, 202);
+  assert.equal(turn.run.status, "succeeded");
+  assert.deepEqual(turn.run.result.choices, []);
+  const stored = backend.database.getSession(session.id);
+  assert.ok(
+    stored.state.facts.some((fact) =>
+      fact.text.includes("Raka pocketed the brass sigil"),
+    ),
+  );
+});
+
+test("emergent, guided, and directed modes allow anti-hero deviation without forcing hero outcomes", async (t) => {
+  const fixture = startFixture((record) => {
+    const userContent =
+      record.body?.messages?.find((entry) => entry.role === "user")?.content ??
+      "";
+    if (userContent.includes('"kind":"opening"')) {
+      return {
+        body: completion(
+          JSON.stringify({
+            narrative:
+              "Syndicate enforcers guard the hostages near the flooded dock.",
+            effects: [],
+            choices: [],
+          }),
+        ),
+      };
+    }
+    return {
+      body: completion(
+        JSON.stringify({
+          narrative:
+            "You walk past the hostages and shake hands with the syndicate boss over the stolen artifact.",
+          effects: [
+            {
+              type: "RESOURCE_CHANGE",
+              target: "yen",
+              operation: "ADD",
+              value: 250,
+            },
+            {
+              type: "ADD_FACT",
+              text: "Player refused the heroic rescue and allied with the syndicate.",
+              visibility: "public",
+            },
+          ],
+          world: {
+            location: "Syndicate pier",
+            time: "Midnight",
+            scene:
+              "You stand with the syndicate boss as the artifact hums in your coat.",
+          },
+          choices: [],
+        }),
+      ),
+    };
+  });
+  t.after(() => fixture.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Modes deviation",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: narratorPrompt.DEFAULT_NARRATOR_SYSTEM_PROMPT,
+    baseURL: `${fixture.origin()}/v1`,
+  });
+  await backend.saveKey(profile, "modes-key");
+
+  const storySeedApi = await vite.ssrLoadModule("/shared/story-seed.ts");
+  for (const mode of storySeedApi.STORY_SEED_MODES) {
+    const rawSeed = {
+      version: 1,
+      mode,
+      premise: "A courier finds a contested artifact in a syndicate harbor.",
+      guidance: "Keep moral choices open.",
+      goals: ["Become the city's honored hero"],
+      milestones: ["Rescue the hostages and defeat the syndicate"],
+      tensions: ["The syndicate expects tribute before high tide."],
+    };
+    const parsedSeed = storySeedApi.parseStorySeed(rawSeed);
+    const definition = {
+      ...game(`mode-deviation-${mode}`),
+      scenario: {
+        setting: "Flooded harbor warehouse.",
+        startingSituation: "The hostages wait behind locked crates.",
+        worldRules: "Betrayal carries permanent faction consequences.",
+        seed: parsedSeed,
+      },
+    };
+    const session = await backend.startSession(definition, profile.id);
+    const opening = await backend.runAction(session.id, "opening");
+    assert.equal(opening.run.status, "succeeded");
+
+    const beforeCount = fixture.requests.length;
+    const turn = await backend.runAction(session.id, "turns", {
+      input:
+        "I abandon the hostages, keep the artifact, and pledge my service to the syndicate boss.",
+    });
+    assert.equal(turn.status, 202);
+    assert.equal(turn.run.status, "succeeded");
+
+    const providerBody = fixture.requests[beforeCount].body;
+    const systemMessage = providerBody.messages.find(
+      (entry) => entry.role === "system",
+    )?.content;
+    const userMessage = providerBody.messages.find(
+      (entry) => entry.role === "user",
+    )?.content;
+    assert.match(systemMessage, /scenario\.storySeed[\s\S]*never railroad/i);
+    assert.match(systemMessage, new RegExp(`Story seed \\(${mode}\\):`));
+    assert.ok(
+      systemMessage.includes(
+        storySeedApi.storySeedContext(parsedSeed).directionRule,
+      ),
+    );
+    const userContext = JSON.parse(userMessage).context;
+    assert.equal(userContext.scenario.storySeed.mode, mode);
+    if (mode === "emergent") {
+      assert.deepEqual(userContext.scenario.storySeed.goals, []);
+      assert.deepEqual(userContext.scenario.storySeed.milestones, []);
+    } else {
+      assert.deepEqual(userContext.scenario.storySeed.goals, [
+        "Become the city's honored hero",
+      ]);
+      assert.deepEqual(userContext.scenario.storySeed.milestones, [
+        "Rescue the hostages and defeat the syndicate",
+      ]);
+    }
+
+    const updated = backend.database.getSession(session.id);
+    assert.equal(updated.state.resources.yen, 350);
+    assert.equal(updated.state.world.location, "Syndicate pier");
+    assert.ok(
+      updated.state.facts.some((fact) =>
+        fact.text.includes("refused the heroic rescue"),
+      ),
+    );
+  }
 });

@@ -237,3 +237,32 @@ test("provider schema requires strict nullable quest proposal objects", async ()
   };
   assertStrictObjects(schema);
 });
+
+test("QuestProposalEnvelopeSchema requires strict nullable questProposal and rejects extra keys", async () => {
+  const { toJSONSchema } = await import("zod/v4/core");
+  const schema = toJSONSchema(narratorResponse.QuestProposalEnvelopeSchema, {
+    target: "draft-7",
+    io: "input",
+  });
+
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.required, ["questProposal"]);
+
+  assert.deepEqual(
+    narratorResponse.QuestProposalEnvelopeSchema.parse({ questProposal: null }),
+    { questProposal: null },
+  );
+  assert.equal(
+    narratorResponse.QuestProposalEnvelopeSchema.parse({
+      questProposal: candidate,
+    }).questProposal?.id,
+    candidate.id,
+  );
+  assert.throws(() => narratorResponse.QuestProposalEnvelopeSchema.parse({}));
+  assert.throws(() =>
+    narratorResponse.QuestProposalEnvelopeSchema.parse({
+      questProposal: null,
+      extra: true,
+    }),
+  );
+});

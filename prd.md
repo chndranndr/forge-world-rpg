@@ -2162,3 +2162,13 @@ Visual-Novel Choices
 Nothing more is required for the first playable version.
 
 The product should prioritize **story consistency, configurability, and low friction** before advanced agentic architecture.
+
+---
+
+# 60. Emergent Story, Dynamic Quests & Committed World Events (Issue #1 Architecture)
+
+Keputusan arsitektur yang melengkapi MVP untuk pengembangan Issue #1:
+
+1. **Story Seed & Mode Agensi (`shared/story-seed.ts`, `server/world-seed.ts`):** Dunia dapat dimulai dari premis singkat dengan mode `emergent`, `guided`, atau `directed`. Seed disimpan dalam snapshot skenario; `emergent` membersihkan tujuan/tonggak terencana, sedangkan `guided` dan `directed` tetap tunduk pada tindakan nyata pemain tanpa memaksa alur saat pemain menyimpang.
+2. **Kontrak Output Narator & Fallback Eksplisit (`shared/narrator-response.ts`, `server/agent/runtime.ts`):** Narator memakai skema Zod kanonik dengan `Output.object` (Gemini/OpenRouter) dan fallback eksplisit satu kali ke mode teks tervalidasi (`legacy_fallback`) pada penolakan skema tanpa pernah mengganti provider/model secara diam-diam. Semua percobaan, repair, kategori error, dan token usage dicatat di ledger `ai_requests`.
+3. **Quest Dinamis & Event Dunia Ter-commit (`shared/quest-domain.ts`, `shared/world-events.ts`, `server/db.ts`):** Progres quest, konflik (`exclusiveGroupId`, `excludesStageIds`), dan event dunia (`world_events`, `fworld-save` v4) hanya berubah melalui reducer dan transaksi SQLite atomik; proposal quest dari AI dihasilkan terpisah hanya dari konteks yang terlihat pemain agar rahasia NPC tidak bocor ke UI quest.

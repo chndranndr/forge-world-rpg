@@ -66,3 +66,12 @@ Browser Use gagal membuka `http://127.0.0.1:5173`. Respons terakhir menyatakan b
 6. Jalankan tes terfokus, `npm.cmd run doctor`, `graphify update .` setelah perubahan kode, dan review diff. Verifikasi UI saat akses browser sah tersedia.
 
 Jejak keputusan sesi ini ada di [.audit/issue-1-audit-2026-11-02.tsv](.audit/issue-1-audit-2026-11-02.tsv). Jejak sebelumnya ada di [.audit/issue-1-continuation.tsv](.audit/issue-1-continuation.tsv). Timestamp awal `00:00` pada jejak sesi ini adalah placeholder dan sudah dikoreksi oleh baris berikutnya.
+
+## Pembaruan status (17 November 2026)
+
+Catatan §1–§6 di atas adalah handover historis per 2 November 2026. Kondisi terkini sejak commit `bacf64b` dan Wave 1 pemulihan Issue #1:
+
+- **Schema & format terkini:** SQLite kini pada `SCHEMA_VERSION = 13` (`session_start_requests`/`session_start_results` aktif untuk idempotency start sesi, `world_events` v12 untuk event ter-commit, dan kolom diagnostik `ai_requests` v13), sedangkan export save mendukung `fworld-save` v1–v4 dan `PortableQuestSave` v1–v5.
+- **Model default & baseline:** Model default Gemini diganti menjadi `gemini-4-hydrogen`; `scripts/upgrade-phase-zero.mjs` dan `tests/upgrade-baseline.test.mjs` kini mencakup 10 skenario deterministik termasuk konflik quest nyata, cabang hero/kriminal/redemption, kegagalan/repair/retry, serta persentil latency `p50`/`p95`.
+- **Verifikasi Wave 1 & Wave 2 (17 November 2026):** `npm.cmd run doctor` (`432/432` tes, typecheck, Prettier, builds), `npm.cmd run eval`, dan `graphify update .` lulus. Laporan baseline offline terbaru tersimpan di `.audit/phase0-baseline-2026-11-17.json` (`10` kasus, `25` run, `22` request, `1` failed run, `3` repair, `p50=0.24ms`, `p95=0.356ms`, `pricing.status="unavailable"`). Smoke live satu kali (`.audit/phase1-live-smoke-2026-11-17.json`) berstatus `NOT VERIFIED`: Gemini `gemini-4-hydrogen` gagal HTTP 503 `UNAVAILABLE` pada opening, sedangkan OpenRouter `google/gemini-3.8-flash` sukses pada opening (`3642/217/3859` token) lalu gagal HTTP 400 pada movement.
+- **Gate terbuka:** Lihat status terbaru tiap kriteria pada [docs/issue-1-recovery/overview.md](docs/issue-1-recovery/overview.md) dan [docs/issue-1-recovery/phase-0.md](docs/issue-1-recovery/phase-0.md)..[phase-3.md](docs/issue-1-recovery/phase-3.md). Smoke live provider yang stabil dan Phase 4–8 tetap pending.

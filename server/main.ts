@@ -1763,6 +1763,8 @@ export function createHttpServer(
               attempt: 1,
               provider: ai.provider,
               model: ai.model,
+              phase: "initial",
+              outputMode: "legacy",
             });
             const controller = new AbortController();
             const timeout = setTimeout(() => controller.abort(), 20_000);
@@ -1783,6 +1785,7 @@ export function createHttpServer(
                 status: "succeeded",
                 usage,
                 latencyMs: Math.round(performance.now() - startedAt),
+                runOutcome: "accepted",
               });
               jsonResponse(response, 200, {
                 message: `Berhasil. Jawaban model: ${result.text}`,
@@ -1792,6 +1795,7 @@ export function createHttpServer(
               db.finishAiRequest(record.id, {
                 status: "unknown",
                 latencyMs: Math.round(performance.now() - startedAt),
+                runOutcome: "failed",
               });
               throw new HttpError(
                 "Koneksi provider gagal. Periksa model, credential, dan koneksi server.",
@@ -1863,6 +1867,8 @@ export function createHttpServer(
               attempt: 1,
               provider: ai.provider,
               model: ai.model,
+              phase: "initial",
+              outputMode: "structured",
             });
             const startedAt = performance.now();
             const controller = new AbortController();
@@ -1893,6 +1899,10 @@ export function createHttpServer(
                   error instanceof WorldSeedShapeError ? "failed" : "unknown",
                 ...(usage === undefined ? {} : { usage }),
                 latencyMs: Math.round(performance.now() - startedAt),
+                ...(error instanceof WorldSeedShapeError
+                  ? { schemaErrorCategory: "response_schema_invalid" as const }
+                  : {}),
+                runOutcome: "failed",
               });
               if (error instanceof HttpError) throw error;
               if (error instanceof WorldSeedShapeError) {
@@ -1916,6 +1926,7 @@ export function createHttpServer(
               status: "succeeded",
               ...(usage === undefined ? {} : { usage }),
               latencyMs: Math.round(performance.now() - startedAt),
+              runOutcome: "accepted",
             });
             jsonResponse(response, 200, result);
             return;

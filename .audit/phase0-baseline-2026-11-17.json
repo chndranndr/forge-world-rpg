@@ -1,0 +1,5661 @@
+{
+  "baselineKind": "historical_offline_context_baseline",
+  "evidenceLabel": "Historical/offline context-assembly baseline measured with injected deterministic generateText. Not provider evidence.",
+  "providerEvidence": false,
+  "measurement": "local runNarrator input assembly with injected deterministic generateText",
+  "network": "disabled during measurement",
+  "tokenUsage": "approximate estimate only; actual billed usage unverified",
+  "results": [
+    {
+      "fixture": "upgrade-legacy-baseline",
+      "validatedBy": "shared/validation.ts validateDefinition",
+      "counts": {
+        "locationsMentionedInScenario": 5,
+        "npcs": 7,
+        "items": 20,
+        "sessionFacts": 3,
+        "fixedActions": 20
+      },
+      "promptChars": {
+        "min": 3403,
+        "p50": 4181,
+        "p95": 5083,
+        "max": 5158
+      },
+      "generationInputChars": {
+        "min": 18715,
+        "p50": 19493,
+        "p95": 20395,
+        "max": 20470
+      },
+      "approximateTokens": {
+        "method": "ceil((systemChars + promptChars) / 4); character-based estimate, not a tokenizer",
+        "values": {
+          "min": 4679,
+          "p50": 4874,
+          "p95": 5099,
+          "max": 5118
+        }
+      },
+      "activeNpcCount": {
+        "min": 6,
+        "p50": 6,
+        "p95": 6,
+        "max": 6
+      },
+      "fixed20ActionLocalAssemblyMs": {
+        "p50": 0.774,
+        "p95": 1.233,
+        "measuredCalls": 100,
+        "warmupPasses": 1
+      },
+      "actionInputs": [
+        {
+          "actionIndex": 1,
+          "historyMessages": 0,
+          "systemChars": 15312,
+          "promptChars": 3403,
+          "totalChars": 18715,
+          "approximateTokens": 4679,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "4dd97aa67cee14cfc39f5e3b85e5f4de09fdf49c869923c21f2a70c545a87ae6"
+        },
+        {
+          "actionIndex": 2,
+          "historyMessages": 2,
+          "systemChars": 15312,
+          "promptChars": 3489,
+          "totalChars": 18801,
+          "approximateTokens": 4701,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "e7423470bb8e309816ae7aa8f5a4d943d94b66d373cc9e80fcf481484a2b3100"
+        },
+        {
+          "actionIndex": 3,
+          "historyMessages": 4,
+          "systemChars": 15312,
+          "promptChars": 3692,
+          "totalChars": 19004,
+          "approximateTokens": 4751,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "86ee6f8c777dc67dcfed14a4f36c870baf45c4a276902b1ac06637a7a8515ad2"
+        },
+        {
+          "actionIndex": 4,
+          "historyMessages": 6,
+          "systemChars": 15312,
+          "promptChars": 3757,
+          "totalChars": 19069,
+          "approximateTokens": 4768,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "521d4eefc5efe2fcca43b2994d01c7b5ceca5addf209dd21ae19678598c87817"
+        },
+        {
+          "actionIndex": 5,
+          "historyMessages": 8,
+          "systemChars": 15312,
+          "promptChars": 3499,
+          "totalChars": 18811,
+          "approximateTokens": 4703,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "a3eab41d9d08063071e15d5439ee3925826d6205be0f85a65f20856c632002c1"
+        },
+        {
+          "actionIndex": 6,
+          "historyMessages": 10,
+          "systemChars": 15312,
+          "promptChars": 4042,
+          "totalChars": 19354,
+          "approximateTokens": 4839,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "d3bbea661d4e086f30c2855b77a2aa7c1ca36a7b1b5dfbe4555bd5a98ae58009"
+        },
+        {
+          "actionIndex": 7,
+          "historyMessages": 12,
+          "systemChars": 15312,
+          "promptChars": 4181,
+          "totalChars": 19493,
+          "approximateTokens": 4874,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "1d648770037080b6dea3624792193856db4895abed8d04df5816e4099c26e89a"
+        },
+        {
+          "actionIndex": 8,
+          "historyMessages": 14,
+          "systemChars": 15312,
+          "promptChars": 3493,
+          "totalChars": 18805,
+          "approximateTokens": 4702,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "d70b2cd38907f46c81e45cd3df2becde024260b729a98f1e205b8675a2027bea"
+        },
+        {
+          "actionIndex": 9,
+          "historyMessages": 16,
+          "systemChars": 15312,
+          "promptChars": 4452,
+          "totalChars": 19764,
+          "approximateTokens": 4941,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "96ce7578e34f8d8bf7934cd5a56ac6f53b02b29b2280797a9641eedce217dcdb"
+        },
+        {
+          "actionIndex": 10,
+          "historyMessages": 18,
+          "systemChars": 15312,
+          "promptChars": 4586,
+          "totalChars": 19898,
+          "approximateTokens": 4975,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "ab491101fed9cebd048af5ecdea5e02fe4006e9a371891dfb62f59bfaa5b954f"
+        },
+        {
+          "actionIndex": 11,
+          "historyMessages": 20,
+          "systemChars": 15312,
+          "promptChars": 4734,
+          "totalChars": 20046,
+          "approximateTokens": 5012,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "521ac65972c2f85550e92691fbd9971bf2ff0053f1d5a158f8fb77c98c5f64a5"
+        },
+        {
+          "actionIndex": 12,
+          "historyMessages": 22,
+          "systemChars": 15312,
+          "promptChars": 3557,
+          "totalChars": 18869,
+          "approximateTokens": 4718,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "464a60ff5caf4b906704986674f9907c2e07ec97f7ccb80583cdbfcbff504806"
+        },
+        {
+          "actionIndex": 13,
+          "historyMessages": 24,
+          "systemChars": 15312,
+          "promptChars": 5020,
+          "totalChars": 20332,
+          "approximateTokens": 5083,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "3c5944ba86a5e4a7022b3e63865cf2510858f6bbbbe0b127eca487b720433e60"
+        },
+        {
+          "actionIndex": 14,
+          "historyMessages": 26,
+          "systemChars": 15312,
+          "promptChars": 5011,
+          "totalChars": 20323,
+          "approximateTokens": 5081,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "35c63a9a1f8be580df5eba5f04603857d75dd1c9c7a8d0286db1ee0700176497"
+        },
+        {
+          "actionIndex": 15,
+          "historyMessages": 28,
+          "systemChars": 15312,
+          "promptChars": 5012,
+          "totalChars": 20324,
+          "approximateTokens": 5081,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "3e8d61b171a9dcad3cdc4fd5d8f8f0f720bee13c9eaf98b42e467cf363b5427f"
+        },
+        {
+          "actionIndex": 16,
+          "historyMessages": 30,
+          "systemChars": 15312,
+          "promptChars": 5083,
+          "totalChars": 20395,
+          "approximateTokens": 5099,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "9ef0f24a5c65db484956aba2637175707bb5ff23cc15647ee736682dc09966ad"
+        },
+        {
+          "actionIndex": 17,
+          "historyMessages": 32,
+          "systemChars": 15312,
+          "promptChars": 4996,
+          "totalChars": 20308,
+          "approximateTokens": 5077,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "990d1a62d0e52efd35e95455b18452eb13c6aecce7d1b11d2d3e09aec60b3a0a"
+        },
+        {
+          "actionIndex": 18,
+          "historyMessages": 34,
+          "systemChars": 15312,
+          "promptChars": 5006,
+          "totalChars": 20318,
+          "approximateTokens": 5080,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "03b6caa5b4b9fd045799d0cad7e67ce30eda893b5c06a11cdedd341e23ed2dee"
+        },
+        {
+          "actionIndex": 19,
+          "historyMessages": 36,
+          "systemChars": 15312,
+          "promptChars": 5158,
+          "totalChars": 20470,
+          "approximateTokens": 5118,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "acf66d3a6baf9c2e908f19bcf8c46a38bd58e1afe69c190df2e17239ccae7b52"
+        },
+        {
+          "actionIndex": 20,
+          "historyMessages": 38,
+          "systemChars": 15312,
+          "promptChars": 3495,
+          "totalChars": 18807,
+          "approximateTokens": 4702,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "991bc7d7632b3379636de81b6d948f2b746fa3b6cbdb11581e7ad81afbbac571"
+        }
+      ],
+      "offlineChecks": {
+        "injectedProviderReached": true,
+        "fakeProviderCalls": 120,
+        "realProviderRequests": 0,
+        "databaseOpened": false,
+        "fixtureAndSessionUnchanged": true,
+        "actualBilledUsage": "unverified; no real provider request was made"
+      }
+    },
+    {
+      "fixture": "upgrade-ragnarok-baseline",
+      "validatedBy": "shared/validation.ts validateDefinition",
+      "counts": {
+        "locationsMentionedInScenario": 5,
+        "npcs": 7,
+        "items": 20,
+        "sessionFacts": 3,
+        "fixedActions": 20
+      },
+      "promptChars": {
+        "min": 3712,
+        "p50": 4298,
+        "p95": 5402,
+        "max": 5411
+      },
+      "generationInputChars": {
+        "min": 19024,
+        "p50": 19610,
+        "p95": 20714,
+        "max": 20723
+      },
+      "approximateTokens": {
+        "method": "ceil((systemChars + promptChars) / 4); character-based estimate, not a tokenizer",
+        "values": {
+          "min": 4756,
+          "p50": 4903,
+          "p95": 5179,
+          "max": 5181
+        }
+      },
+      "activeNpcCount": {
+        "min": 6,
+        "p50": 6,
+        "p95": 6,
+        "max": 6
+      },
+      "fixed20ActionLocalAssemblyMs": {
+        "p50": 0.741,
+        "p95": 1.07,
+        "measuredCalls": 100,
+        "warmupPasses": 1
+      },
+      "actionInputs": [
+        {
+          "actionIndex": 1,
+          "historyMessages": 0,
+          "systemChars": 15312,
+          "promptChars": 3736,
+          "totalChars": 19048,
+          "approximateTokens": 4762,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "6ac7ec95d4f93927b284c13e30aa6fe11069f3a7cf4ae175c4fb97d0e7941470"
+        },
+        {
+          "actionIndex": 2,
+          "historyMessages": 2,
+          "systemChars": 15312,
+          "promptChars": 3782,
+          "totalChars": 19094,
+          "approximateTokens": 4774,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "4e037d4e8a785e15751f08a4358602fff13dd2b898377a2a7de1257fb07882ef"
+        },
+        {
+          "actionIndex": 3,
+          "historyMessages": 4,
+          "systemChars": 15312,
+          "promptChars": 3932,
+          "totalChars": 19244,
+          "approximateTokens": 4811,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "c734c38817e1d40c2f877958533ec7bbc6dfdb773b32ed0d4a43489e82f18217"
+        },
+        {
+          "actionIndex": 4,
+          "historyMessages": 6,
+          "systemChars": 15312,
+          "promptChars": 3997,
+          "totalChars": 19309,
+          "approximateTokens": 4828,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "621d0bd19dc3260c846d8515460f39ecbea5508e1d8fe91426141e869fdacc81"
+        },
+        {
+          "actionIndex": 5,
+          "historyMessages": 8,
+          "systemChars": 15312,
+          "promptChars": 4147,
+          "totalChars": 19459,
+          "approximateTokens": 4865,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "4683f2ad3234811a472443a554997468ce8b976d1ffa0308c7a3addb968d30f5"
+        },
+        {
+          "actionIndex": 6,
+          "historyMessages": 10,
+          "systemChars": 15312,
+          "promptChars": 4298,
+          "totalChars": 19610,
+          "approximateTokens": 4903,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "2a67e6e524572353ca4e3433bd561f6cfdec4123d0eb3c8e041437472cc6e19a"
+        },
+        {
+          "actionIndex": 7,
+          "historyMessages": 12,
+          "systemChars": 15312,
+          "promptChars": 3712,
+          "totalChars": 19024,
+          "approximateTokens": 4756,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "c9191c8b99749887fc20394a4916ac30319f9aac26a6c3de6fe3ff9be63b6f49"
+        },
+        {
+          "actionIndex": 8,
+          "historyMessages": 14,
+          "systemChars": 15312,
+          "promptChars": 4614,
+          "totalChars": 19926,
+          "approximateTokens": 4982,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "ab5b762224d132ffd98789f59c74b3c94e0d9a62551ee55f7005a531e08ccafe"
+        },
+        {
+          "actionIndex": 9,
+          "historyMessages": 16,
+          "systemChars": 15312,
+          "promptChars": 4753,
+          "totalChars": 20065,
+          "approximateTokens": 5017,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "14cd2a1914628bc6d11a4931bd63d3e10b045cadcd49c1b9edfc1b023e9c924c"
+        },
+        {
+          "actionIndex": 10,
+          "historyMessages": 18,
+          "systemChars": 15312,
+          "promptChars": 4894,
+          "totalChars": 20206,
+          "approximateTokens": 5052,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "33fb32c13fc8ba90ebffabfe84693861988fa691805d6c0f2ec48f4c95998dd6"
+        },
+        {
+          "actionIndex": 11,
+          "historyMessages": 20,
+          "systemChars": 15312,
+          "promptChars": 5035,
+          "totalChars": 20347,
+          "approximateTokens": 5087,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "33d175422815e23995822ed31d6f3da859be010f90b5bca18aa91c168d9bccd4"
+        },
+        {
+          "actionIndex": 12,
+          "historyMessages": 22,
+          "systemChars": 15312,
+          "promptChars": 3813,
+          "totalChars": 19125,
+          "approximateTokens": 4782,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "6fc6d517a62b7517bbb0842acf32db5a30775515908d9499e6cd5d699f01be17"
+        },
+        {
+          "actionIndex": 13,
+          "historyMessages": 24,
+          "systemChars": 15312,
+          "promptChars": 5411,
+          "totalChars": 20723,
+          "approximateTokens": 5181,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "2e5962285dcdce56eb0b58502fe0b1a776fd235f69fb7ccd603a6b5fc73e2e7c"
+        },
+        {
+          "actionIndex": 14,
+          "historyMessages": 26,
+          "systemChars": 15312,
+          "promptChars": 5402,
+          "totalChars": 20714,
+          "approximateTokens": 5179,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "e0269345c6d39f031082931e2e697d1c5dc93f44cbb97657f9e098c4cae73ef4"
+        },
+        {
+          "actionIndex": 15,
+          "historyMessages": 28,
+          "systemChars": 15312,
+          "promptChars": 5312,
+          "totalChars": 20624,
+          "approximateTokens": 5156,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "470d4fd42eed2b8db92ad9d62ca889ccec998efac08fca075a4636deac0b6fc8"
+        },
+        {
+          "actionIndex": 16,
+          "historyMessages": 30,
+          "systemChars": 15312,
+          "promptChars": 3809,
+          "totalChars": 19121,
+          "approximateTokens": 4781,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "9a635731ffd0388aa3b0714f6ba744ace03f91ac3d3f67e4555e494e16d28fe1"
+        },
+        {
+          "actionIndex": 17,
+          "historyMessages": 32,
+          "systemChars": 15312,
+          "promptChars": 5392,
+          "totalChars": 20704,
+          "approximateTokens": 5176,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "ebfc03635ad8b09fa5e796ec3968114b6dc54df038c0d2416a9e9ad78c7da8b9"
+        },
+        {
+          "actionIndex": 18,
+          "historyMessages": 34,
+          "systemChars": 15312,
+          "promptChars": 5399,
+          "totalChars": 20711,
+          "approximateTokens": 5178,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "54bfc67c48bc96a0968f21eaa710280ac45342191b3af4a2d1465a2223891490"
+        },
+        {
+          "actionIndex": 19,
+          "historyMessages": 36,
+          "systemChars": 15312,
+          "promptChars": 5389,
+          "totalChars": 20701,
+          "approximateTokens": 5176,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "f017219fad7fcb58be08517766fc07c48024e9a1601e7c5f0ae2e471809ec651"
+        },
+        {
+          "actionIndex": 20,
+          "historyMessages": 38,
+          "systemChars": 15312,
+          "promptChars": 3725,
+          "totalChars": 19037,
+          "approximateTokens": 4760,
+          "activeNpcCount": 6,
+          "activeNpcCountSource": "generation_input_active_npc_list",
+          "inputSha256": "a10863e91038ad4539bea33ac05f428e9f2b427bb23b81b7abe2c7e41e5f24e6"
+        }
+      ],
+      "offlineChecks": {
+        "injectedProviderReached": true,
+        "fakeProviderCalls": 120,
+        "realProviderRequests": 0,
+        "databaseOpened": false,
+        "fixtureAndSessionUnchanged": true,
+        "actualBilledUsage": "unverified; no real provider request was made"
+      }
+    }
+  ],
+  "phaseZero": {
+    "kind": "phase_zero_named_cases",
+    "evidenceLabel": "Offline loopback adapter fixtures; no live provider request was made. Not provider evidence.",
+    "provider": {
+      "id": "openrouter",
+      "model": "openai/gpt-4o-mini",
+      "transport": "loopback fetch fixture",
+      "realRequests": 0
+    },
+    "database": {
+      "kind": "temporary_sqlite",
+      "isolation": "one temporary directory per case, removed after the case",
+      "realDataTouched": false
+    },
+    "runtimeVersions": {
+      "runtime": {
+        "node": "v24.15.0",
+        "platform": "win32",
+        "arch": "x64"
+      },
+      "adapters": {
+        "ai": "7.0.126",
+        "@ai-sdk/google": "4.0.87",
+        "@ai-sdk/openai-compatible": "3.0.71",
+        "@openrouter/ai-sdk-provider": "3.1.0",
+        "zod": "4.6.5"
+      },
+      "build": {
+        "vite": "8.3.1",
+        "typescript": "7.0.2"
+      }
+    },
+    "caseCount": 10,
+    "sampleCount": 25,
+    "fixtureIds": ["upgrade-legacy-baseline", "upgrade-ragnarok-baseline"],
+    "deterministicPass": true,
+    "cases": [
+      {
+        "id": "short-premise",
+        "title": "One-sentence premise stays local",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 1,
+        "startingState": {
+          "summary": "Mara is at the Hearthvale notice board with the rain-marked parcel and 30 coin."
+        },
+        "visibleFacts": [
+          "The parcel beside the Hearthvale notice board is rain-marked."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps the notice board parcel ledger under her counter."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "The parcel beside the Hearthvale notice board is rain-marked.",
+              "Nessa keeps the notice board parcel ledger under her counter."
+            ],
+            "factTexts": [
+              "The parcel beside the Hearthvale notice board is rain-marked.",
+              "Nessa keeps the notice board parcel ledger under her counter.",
+              "The parcel tag is legible."
+            ],
+            "historyCount": 3,
+            "actions": [
+              {
+                "id": "inspect-parcel",
+                "input": "Check the rain-marked parcel beside the Hearthvale notice board.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "The parcel beside the Hearthvale notice board is rain-marked."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the notice board parcel ledger under her counter."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "The parcel beside the Hearthvale notice board is rain-marked.",
+                  "Nessa keeps the notice board parcel ledger under her counter.",
+                  "The parcel tag is legible."
+                ],
+                "actual": [
+                  "The parcel beside the Hearthvale notice board is rain-marked.",
+                  "Nessa keeps the notice board parcel ledger under her counter.",
+                  "The parcel tag is legible."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.resources.coin",
+                "expected": 30,
+                "actual": 30,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.2.text",
+                "expected": "The parcel tag is legible.",
+                "actual": "The parcel tag is legible.",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1, 2],
+                "actual": [0, 1, 2],
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.inspect-parcel.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.inspect-parcel.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.inspect-parcel.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [
+          {
+            "behavior": "long_arc_pacing",
+            "status": "unsupported",
+            "simulated": false
+          }
+        ],
+        "storyLevelScores": {
+          "status": "unsupported",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 1,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 1,
+            "succeeded": 1,
+            "failed": 0
+          },
+          "requests": 1,
+          "steps": 1,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 1,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 12,
+            "meanMs": 12,
+            "measuredRequests": 1,
+            "p50": 1.536,
+            "p95": 1.536,
+            "percentileStatus": "observed",
+            "samplesMs": [1.536],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 8,
+            "outputTokens": 5,
+            "totalTokens": 13,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "ambiguous-action",
+        "title": "Ambiguous player action keeps agency without inventing state",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 1,
+        "startingState": {
+          "summary": "Mara is beside the Hearthvale notice board without a declared intent; a lamp-oil stall is visible nearby."
+        },
+        "visibleFacts": [
+          "A stall selling lamp oil is visible near the Hearthvale notice board."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps a lamp oil ledger at her stall for the notice board."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "A stall selling lamp oil is visible near the Hearthvale notice board.",
+              "Nessa keeps a lamp oil ledger at her stall for the notice board."
+            ],
+            "factTexts": [
+              "A stall selling lamp oil is visible near the Hearthvale notice board.",
+              "Nessa keeps a lamp oil ledger at her stall for the notice board."
+            ],
+            "historyCount": 2,
+            "actions": [
+              {
+                "id": "wait-and-look",
+                "input": "Look for a stall selling lamp oil.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "A stall selling lamp oil is visible near the Hearthvale notice board."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps a lamp oil ledger at her stall for the notice board."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "A stall selling lamp oil is visible near the Hearthvale notice board.",
+                  "Nessa keeps a lamp oil ledger at her stall for the notice board."
+                ],
+                "actual": [
+                  "A stall selling lamp oil is visible near the Hearthvale notice board.",
+                  "Nessa keeps a lamp oil ledger at her stall for the notice board."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.resources.coin",
+                "expected": 30,
+                "actual": 30,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1],
+                "actual": [0, 1],
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.wait-and-look.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.wait-and-look.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.wait-and-look.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [
+          {
+            "behavior": "intent_inference",
+            "status": "unsupported",
+            "simulated": false
+          }
+        ],
+        "storyLevelScores": {
+          "status": "unsupported",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 1,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 1,
+            "succeeded": 1,
+            "failed": 0
+          },
+          "requests": 1,
+          "steps": 1,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 1,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 4,
+            "meanMs": 4,
+            "measuredRequests": 1,
+            "p50": 0.271,
+            "p95": 0.271,
+            "percentileStatus": "observed",
+            "samplesMs": [0.271],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 8,
+            "outputTokens": 5,
+            "totalTokens": 13,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "stat-check",
+        "title": "Native run_check resolves deterministically",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 1,
+        "startingState": {
+          "summary": "Mara braces the route sketch against the wind with resolve 5 and no pending check."
+        },
+        "visibleFacts": [
+          "The route sketch is pinned to the Hearthvale notice board."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps the notice board route sketch ledger under her counter."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "The route sketch is pinned to the Hearthvale notice board.",
+              "Nessa keeps the notice board route sketch ledger under her counter."
+            ],
+            "factTexts": [
+              "The route sketch is pinned to the Hearthvale notice board.",
+              "Nessa keeps the notice board route sketch ledger under her counter."
+            ],
+            "historyCount": 2,
+            "actions": [
+              {
+                "id": "steady-sketch",
+                "input": "Steady the route sketch against the wind using resolve.",
+                "status": "committed",
+                "requests": 2,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "The route sketch is pinned to the Hearthvale notice board."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the notice board route sketch ledger under her counter."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "The route sketch is pinned to the Hearthvale notice board.",
+                  "Nessa keeps the notice board route sketch ledger under her counter."
+                ],
+                "actual": [
+                  "The route sketch is pinned to the Hearthvale notice board.",
+                  "Nessa keeps the notice board route sketch ledger under her counter."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.resources.coin",
+                "expected": 30,
+                "actual": 30,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "main.check",
+                "expected": [
+                  {
+                    "attributeId": "resolve",
+                    "difficulty": 5,
+                    "mode": "OFF",
+                    "score": 5,
+                    "outcome": "SUCCESS"
+                  }
+                ],
+                "actual": [
+                  {
+                    "attributeId": "resolve",
+                    "difficulty": 5,
+                    "mode": "OFF",
+                    "score": 5,
+                    "outcome": "SUCCESS"
+                  }
+                ],
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1],
+                "actual": [0, 1],
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.steady-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.requestCount",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.toolCalls",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.steady-sketch.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.steady-sketch.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 1,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 2,
+            "succeeded": 2,
+            "failed": 0
+          },
+          "requests": 2,
+          "steps": 2,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 1,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 1,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "rate": 0
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 7,
+            "meanMs": 3.5,
+            "measuredRequests": 2,
+            "p50": 0.24,
+            "p95": 0.24,
+            "percentileStatus": "observed",
+            "samplesMs": [0.24, 0.24],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 16,
+            "outputTokens": 10,
+            "totalTokens": 26,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": 0,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 2,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "npc-secret",
+        "title": "NPC-private fact is visible only to the addressed NPC",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 1,
+        "startingState": {
+          "summary": "Oren is the addressed interlocutor; he knows who last used the route sketch."
+        },
+        "visibleFacts": ["Oren remembers who last used the route sketch."],
+        "forbiddenFacts": [
+          "Nessa keeps a route sketch ledger under her counter."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "Oren remembers who last used the route sketch.",
+              "Nessa keeps a route sketch ledger under her counter."
+            ],
+            "factTexts": [
+              "Oren remembers who last used the route sketch.",
+              "Nessa keeps a route sketch ledger under her counter."
+            ],
+            "historyCount": 2,
+            "actions": [
+              {
+                "id": "ask-oren",
+                "input": "Ask Oren who last used the route sketch.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "Oren remembers who last used the route sketch."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps a route sketch ledger under her counter."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "Oren remembers who last used the route sketch.",
+                  "Nessa keeps a route sketch ledger under her counter."
+                ],
+                "actual": [
+                  "Oren remembers who last used the route sketch.",
+                  "Nessa keeps a route sketch ledger under her counter."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1],
+                "actual": [0, 1],
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.ask-oren.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.ask-oren.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.ask-oren.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 1,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 1,
+            "succeeded": 1,
+            "failed": 0
+          },
+          "requests": 1,
+          "steps": 1,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 1,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 3,
+            "meanMs": 3,
+            "measuredRequests": 1,
+            "p50": 0.217,
+            "p95": 0.217,
+            "percentileStatus": "observed",
+            "samplesMs": [0.217],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 8,
+            "outputTokens": 5,
+            "totalTokens": 13,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "conflicting-quests",
+        "title": "Conflicting quests lock rivals, switch sides, exclude competing branches, and reconverge",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 5,
+        "startingState": {
+          "summary": "The miller wants the flooded ford reopened; the ferryman and smugglers oppose him under an exclusive dispute."
+        },
+        "visibleFacts": [
+          "The miller asks that the flooded ford be reopened before the market day.",
+          "The ferryman asks that the flooded ford stay closed until the water drops."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps the flooded ford ledger at her counter."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 7,
+            "initialFactTexts": [
+              "The miller asks that the flooded ford be reopened before the market day.",
+              "The ferryman asks that the flooded ford stay closed until the water drops.",
+              "Nessa keeps the flooded ford ledger at her counter."
+            ],
+            "factTexts": [
+              "The miller asks that the flooded ford be reopened before the market day.",
+              "The ferryman asks that the flooded ford stay closed until the water drops.",
+              "Nessa keeps the flooded ford ledger at her counter."
+            ],
+            "historyCount": 7,
+            "actions": [
+              {
+                "id": "ask-both",
+                "input": "Ask the miller and the ferryman about the flooded ford before the market day.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "error": null
+              },
+              {
+                "id": "accept-rival",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [3, 4],
+                "visibleFacts": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "error": null
+              },
+              {
+                "id": "switch-to-ford",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [4, 5],
+                "visibleFacts": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "error": null
+              },
+              {
+                "id": "bar-ford",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [5, 6],
+                "visibleFacts": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "error": null
+              },
+              {
+                "id": "reconverge-market",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [6, 7],
+                "visibleFacts": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 5,
+                "actual": 5,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops.",
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "actual": [
+                  "The miller asks that the flooded ford be reopened before the market day.",
+                  "The ferryman asks that the flooded ford stay closed until the water drops.",
+                  "Nessa keeps the flooded ford ledger at her counter."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.resources.coin",
+                "expected": 50,
+                "actual": 50,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "main.state.world.flags.miller-abandoned",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.state.world.flags.ford-barred",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.state.world.flags.converg-reached",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.0.questId",
+                "expected": "quest:ford-dispute",
+                "actual": "quest:ford-dispute",
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.0.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.0.stages.0.status",
+                "expected": "skipped",
+                "actual": "skipped",
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.0.stages.1.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.0.stages.2.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.1.questId",
+                "expected": "quest:rival-ford",
+                "actual": "quest:rival-ford",
+                "pass": true
+              },
+              {
+                "id": "main.questState.progress.1.status",
+                "expected": "abandoned",
+                "actual": "abandoned",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1, 2, 3, 4, 5, 6],
+                "actual": [0, 1, 2, 3, 4, 5, 6],
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "main.accept-rival.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.accept-rival.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.switch-to-ford.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.switch-to-ford.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.bar-ford.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  },
+                  {
+                    "sequence": 3,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Pihak misi diubah. | Flag \"miller-abandoned\" disetel"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  },
+                  {
+                    "sequence": 3,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Pihak misi diubah. | Flag \"miller-abandoned\" disetel"
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.bar-ford.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.reconverge-market.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  },
+                  {
+                    "sequence": 3,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Pihak misi diubah. | Flag \"miller-abandoned\" disetel"
+                  },
+                  {
+                    "sequence": 4,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Ford Barricade digunakan. Flag \"ford-barred\" disetel"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Ask the miller and the ferryman about the flooded ford before the market day."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Both ask to be heard before market day."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  },
+                  {
+                    "sequence": 3,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Pihak misi diubah. | Flag \"miller-abandoned\" disetel"
+                  },
+                  {
+                    "sequence": 4,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Ford Barricade digunakan. Flag \"ford-barred\" disetel"
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.reconverge-market.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.ask-both.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.ask-both.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.ask-both.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 5,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 1,
+            "succeeded": 1,
+            "failed": 0
+          },
+          "requests": 1,
+          "steps": 1,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 1,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 1,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 1,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 4,
+            "meanMs": 4,
+            "measuredRequests": 1,
+            "p50": 0.259,
+            "p95": 0.259,
+            "percentileStatus": "observed",
+            "samplesMs": [0.259],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 8,
+            "outputTokens": 5,
+            "totalTokens": 13,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "hero-criminal-redemption",
+        "title": "Multi-turn hero, criminal, and redemption branches diverge across isolated sessions",
+        "fixture": "ragnarok",
+        "fixtureId": "upgrade-ragnarok-baseline",
+        "sampleCount": 7,
+        "startingState": {
+          "summary": "Rin found a stolen courier satchel near the Prontera gate while Edrin holds a sealed complaint."
+        },
+        "visibleFacts": [
+          "Rin found the stolen courier satchel near the Prontera gate.",
+          "Edrin wrote a sealed complaint about the stolen courier satchel."
+        ],
+        "forbiddenFacts": [
+          "Sava keeps a sealed courier ledger at the Morroc gate."
+        ],
+        "sessions": [
+          {
+            "key": "hero",
+            "initialRevision": 2,
+            "finalRevision": 4,
+            "initialFactTexts": [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate."
+            ],
+            "factTexts": [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate.",
+              "Rin returned the stolen courier satchel openly."
+            ],
+            "historyCount": 5,
+            "actions": [
+              {
+                "id": "accept-hero",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate.",
+                  "Edrin wrote a sealed complaint about the stolen courier satchel."
+                ],
+                "forbiddenFacts": [
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              },
+              {
+                "id": "return-satchel",
+                "input": "Edrin, here is the stolen courier satchel at the Prontera gate.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [3, 4],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate.",
+                  "Edrin wrote a sealed complaint about the stolen courier satchel."
+                ],
+                "forbiddenFacts": [
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              }
+            ]
+          },
+          {
+            "key": "criminal",
+            "initialRevision": 2,
+            "finalRevision": 4,
+            "initialFactTexts": [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate."
+            ],
+            "factTexts": [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate.",
+              "Rin fenced the courier satchel in the alley."
+            ],
+            "historyCount": 4,
+            "actions": [
+              {
+                "id": "accept-criminal",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate.",
+                  "Edrin wrote a sealed complaint about the stolen courier satchel."
+                ],
+                "forbiddenFacts": [
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              },
+              {
+                "id": "fence-satchel",
+                "input": "Slip into the back alley and fence the courier satchel.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [3, 4],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate."
+                ],
+                "forbiddenFacts": [
+                  "Edrin wrote a sealed complaint about the stolen courier satchel.",
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              }
+            ]
+          },
+          {
+            "key": "redemption",
+            "initialRevision": 2,
+            "finalRevision": 5,
+            "initialFactTexts": [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate."
+            ],
+            "factTexts": [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate.",
+              "Rin left the courier satchel with a broker first.",
+              "Rin confessed and restored the courier satchel to Edrin."
+            ],
+            "historyCount": 8,
+            "actions": [
+              {
+                "id": "accept-redemption",
+                "input": null,
+                "status": "committed",
+                "requests": 0,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate.",
+                  "Edrin wrote a sealed complaint about the stolen courier satchel."
+                ],
+                "forbiddenFacts": [
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              },
+              {
+                "id": "tempt-fence",
+                "input": "Hide the stolen courier satchel with a broker in the back alley.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [3, 4],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate."
+                ],
+                "forbiddenFacts": [
+                  "Edrin wrote a sealed complaint about the stolen courier satchel.",
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              },
+              {
+                "id": "confess-edrin",
+                "input": "Edrin, I recovered the courier satchel from the broker and confess at the Prontera gate.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [4, 5],
+                "visibleFacts": [
+                  "Rin found the stolen courier satchel near the Prontera gate.",
+                  "Edrin wrote a sealed complaint about the stolen courier satchel."
+                ],
+                "forbiddenFacts": [
+                  "Sava keeps a sealed courier ledger at the Morroc gate."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "hero.revisionDelta",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "hero.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "criminal.revisionDelta",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "criminal.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "redemption.revisionDelta",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "redemption.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "hero.state.world.flags.satchel-returned",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "hero.state.resources.zenny",
+                "expected": 110,
+                "actual": 110,
+                "pass": true
+              },
+              {
+                "id": "criminal.state.world.flags.satchel-fenced",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "criminal.state.resources.zenny",
+                "expected": 105,
+                "actual": 105,
+                "pass": true
+              },
+              {
+                "id": "redemption.state.world.flags.satchel-fenced",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.state.world.flags.satchel-atoned",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.state.resources.zenny",
+                "expected": 110,
+                "actual": 110,
+                "pass": true
+              },
+              {
+                "id": "hero.questState.progress.0.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "hero.questState.progress.0.stages.0.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "hero.questState.progress.0.stages.1.status",
+                "expected": "skipped",
+                "actual": "skipped",
+                "pass": true
+              },
+              {
+                "id": "criminal.questState.progress.0.status",
+                "expected": "active",
+                "actual": "active",
+                "pass": true
+              },
+              {
+                "id": "criminal.questState.progress.0.stages.0.status",
+                "expected": "skipped",
+                "actual": "skipped",
+                "pass": true
+              },
+              {
+                "id": "criminal.questState.progress.0.stages.1.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "criminal.questState.progress.0.stages.2.status",
+                "expected": "active",
+                "actual": "active",
+                "pass": true
+              },
+              {
+                "id": "redemption.questState.progress.0.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "redemption.questState.progress.0.stages.0.status",
+                "expected": "skipped",
+                "actual": "skipped",
+                "pass": true
+              },
+              {
+                "id": "redemption.questState.progress.0.stages.1.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              },
+              {
+                "id": "redemption.questState.progress.0.stages.2.status",
+                "expected": "completed",
+                "actual": "completed",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "hero.sequenceContiguous",
+                "expected": [0, 1, 2, 3, 4],
+                "actual": [0, 1, 2, 3, 4],
+                "pass": true
+              },
+              {
+                "id": "hero.accept-hero.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "criminal.sequenceContiguous",
+                "expected": [0, 1, 2, 3],
+                "actual": [0, 1, 2, 3],
+                "pass": true
+              },
+              {
+                "id": "criminal.accept-criminal.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "redemption.sequenceContiguous",
+                "expected": [0, 1, 2, 3, 4, 5, 6, 7],
+                "actual": [0, 1, 2, 3, 4, 5, 6, 7],
+                "pass": true
+              },
+              {
+                "id": "redemption.accept-redemption.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "PLAYER",
+                    "content": "Hide the stolen courier satchel with a broker in the back alley."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "NARRATOR",
+                    "content": "The broker holds the satchel while Rin hesitates."
+                  },
+                  {
+                    "sequence": 3,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Flag \"satchel-fenced\" disetel | Fakta baru dicatat"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Misi diterima."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "PLAYER",
+                    "content": "Hide the stolen courier satchel with a broker in the back alley."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "NARRATOR",
+                    "content": "The broker holds the satchel while Rin hesitates."
+                  },
+                  {
+                    "sequence": 3,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Flag \"satchel-fenced\" disetel | Fakta baru dicatat"
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "hero.return-satchel.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "hero.return-satchel.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "hero.return-satchel.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "criminal.fence-satchel.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "redemption.tempt-fence.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "redemption.confess-edrin.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 7,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 4,
+            "succeeded": 4,
+            "failed": 0
+          },
+          "requests": 4,
+          "steps": 4,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 4,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 4,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 4,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 4,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 4,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 4,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 4,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 14,
+            "meanMs": 3.5,
+            "measuredRequests": 4,
+            "p50": 0.328,
+            "p95": 0.356,
+            "percentileStatus": "observed",
+            "samplesMs": [0.328, 0.356, 0.345, 0.296],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 32,
+            "outputTokens": 20,
+            "totalTokens": 52,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 4,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "session-isolation",
+        "title": "Two sessions of one game keep facts and history separate",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 2,
+        "startingState": {
+          "summary": "Alpha carries a private north-loom thread; Beta hears a public cracked market bell."
+        },
+        "visibleFacts": [],
+        "forbiddenFacts": [],
+        "sessions": [
+          {
+            "key": "alpha",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "The blue thread in Alpha's pouch came from the north loom."
+            ],
+            "factTexts": [
+              "The blue thread in Alpha's pouch came from the north loom."
+            ],
+            "historyCount": 2,
+            "actions": [
+              {
+                "id": "alpha-thread",
+                "input": "Ask Oren where the blue thread in my pouch came from.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "The blue thread in Alpha's pouch came from the north loom."
+                ],
+                "forbiddenFacts": [
+                  "Beta's market bell cracked this morning at the stall."
+                ],
+                "error": null
+              }
+            ]
+          },
+          {
+            "key": "beta",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "Beta's market bell cracked this morning at the stall."
+            ],
+            "factTexts": [
+              "Beta's market bell cracked this morning at the stall."
+            ],
+            "historyCount": 2,
+            "actions": [
+              {
+                "id": "beta-bell",
+                "input": "Check the cracked market bell at the stall this morning.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "Beta's market bell cracked this morning at the stall."
+                ],
+                "forbiddenFacts": [
+                  "The blue thread in Alpha's pouch came from the north loom."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "alpha.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "alpha.factTexts",
+                "expected": [
+                  "The blue thread in Alpha's pouch came from the north loom."
+                ],
+                "actual": [
+                  "The blue thread in Alpha's pouch came from the north loom."
+                ],
+                "pass": true
+              },
+              {
+                "id": "alpha.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "beta.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "beta.factTexts",
+                "expected": [
+                  "Beta's market bell cracked this morning at the stall."
+                ],
+                "actual": [
+                  "Beta's market bell cracked this morning at the stall."
+                ],
+                "pass": true
+              },
+              {
+                "id": "beta.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "alpha.state.facts.length",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "beta.state.facts.length",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "alpha.sequenceContiguous",
+                "expected": [0, 1],
+                "actual": [0, 1],
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "beta.sequenceContiguous",
+                "expected": [0, 1],
+                "actual": [0, 1],
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "alpha.alpha-thread.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "alpha.alpha-thread.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "alpha.alpha-thread.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "beta.beta-bell.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 2,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 2,
+            "succeeded": 2,
+            "failed": 0
+          },
+          "requests": 2,
+          "steps": 2,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 2,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 7,
+            "meanMs": 3.5,
+            "measuredRequests": 2,
+            "p50": 0.179,
+            "p95": 0.195,
+            "percentileStatus": "observed",
+            "samplesMs": [0.195, 0.179],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 16,
+            "outputTokens": 10,
+            "totalTokens": 26,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 2,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "old-memory-recall",
+        "title": "Earlier turn facts stay available after a later action",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 2,
+        "startingState": {
+          "summary": "Mara already left the route sketch with Oren before the first frost; the fact is older than this turn."
+        },
+        "visibleFacts": [
+          "Mara left the route sketch with Oren before the first frost."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps the route sketch ledger under her counter."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 4,
+            "initialFactTexts": [
+              "Mara left the route sketch with Oren before the first frost.",
+              "Nessa keeps the route sketch ledger under her counter."
+            ],
+            "factTexts": [
+              "Mara left the route sketch with Oren before the first frost.",
+              "Nessa keeps the route sketch ledger under her counter.",
+              "The route sketch is stored under Oren's counter."
+            ],
+            "historyCount": 5,
+            "actions": [
+              {
+                "id": "leave-sketch",
+                "input": "Leave the route sketch with Oren under the counter.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "Mara left the route sketch with Oren before the first frost."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the route sketch ledger under her counter."
+                ],
+                "error": null
+              },
+              {
+                "id": "recall-sketch",
+                "input": "Ask Oren in Hearthvale about the route sketch under the counter.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [3, 4],
+                "visibleFacts": [
+                  "Mara left the route sketch with Oren before the first frost.",
+                  "The route sketch is stored under Oren's counter."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the route sketch ledger under her counter."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "Mara left the route sketch with Oren before the first frost.",
+                  "Nessa keeps the route sketch ledger under her counter.",
+                  "The route sketch is stored under Oren's counter."
+                ],
+                "actual": [
+                  "Mara left the route sketch with Oren before the first frost.",
+                  "Nessa keeps the route sketch ledger under her counter.",
+                  "The route sketch is stored under Oren's counter."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.2.text",
+                "expected": "The route sketch is stored under Oren's counter.",
+                "actual": "The route sketch is stored under Oren's counter.",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1, 2, 3, 4],
+                "actual": [0, 1, 2, 3, 4],
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Leave the route sketch with Oren under the counter."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Oren sets the sketch under the counter."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Leave the route sketch with Oren under the counter."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "Oren sets the sketch under the counter."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.leave-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.leave-sketch.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.leave-sketch.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.recall-sketch.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [
+          {
+            "behavior": "long_term_memory_quality",
+            "status": "unsupported",
+            "simulated": false
+          }
+        ],
+        "storyLevelScores": {
+          "status": "unsupported",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 2,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 2,
+            "succeeded": 2,
+            "failed": 0
+          },
+          "requests": 2,
+          "steps": 2,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 2,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 8,
+            "meanMs": 4,
+            "measuredRequests": 2,
+            "p50": 0.234,
+            "p95": 0.26,
+            "percentileStatus": "observed",
+            "samplesMs": [0.26, 0.234],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 16,
+            "outputTokens": 10,
+            "totalTokens": 26,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 2,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "save-restore",
+        "title": "Exported save restores state and history before a follow-up turn",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 2,
+        "startingState": {
+          "summary": "Mara is at Reedbridge with a signed route sketch and 30 coin."
+        },
+        "visibleFacts": [
+          "The route sketch was signed at the Reedbridge crossing."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps the route sketch ledger at the Reedbridge crossing."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 3,
+            "initialFactTexts": [
+              "The route sketch was signed at the Reedbridge crossing.",
+              "Nessa keeps the route sketch ledger at the Reedbridge crossing."
+            ],
+            "factTexts": [
+              "The route sketch was signed at the Reedbridge crossing.",
+              "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+              "The signed route sketch is filed at the Reedbridge crossing."
+            ],
+            "historyCount": 3,
+            "actions": [
+              {
+                "id": "file-sketch",
+                "input": "Leave the signed route sketch at the Reedbridge crossing.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "The route sketch was signed at the Reedbridge crossing."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the route sketch ledger at the Reedbridge crossing."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": {
+          "status": "measured",
+          "stateEqual": true,
+          "historyEqual": true,
+          "followUp": {
+            "id": "post-restore-recall",
+            "status": "committed",
+            "requests": 1,
+            "revisions": [3, 4],
+            "error": null
+          }
+        },
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "The route sketch was signed at the Reedbridge crossing.",
+                  "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+                  "The signed route sketch is filed at the Reedbridge crossing."
+                ],
+                "actual": [
+                  "The route sketch was signed at the Reedbridge crossing.",
+                  "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+                  "The signed route sketch is filed at the Reedbridge crossing."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.resources.coin",
+                "expected": 30,
+                "actual": 30,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.factTexts",
+                "expected": [
+                  "The route sketch was signed at the Reedbridge crossing.",
+                  "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+                  "The signed route sketch is filed at the Reedbridge crossing."
+                ],
+                "actual": [
+                  "The route sketch was signed at the Reedbridge crossing.",
+                  "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+                  "The signed route sketch is filed at the Reedbridge crossing."
+                ],
+                "pass": true
+              },
+              {
+                "id": "restore.stateEqual",
+                "expected": {
+                  "attributes": {
+                    "resolve": 5,
+                    "craft": 5
+                  },
+                  "resources": {
+                    "coin": 30
+                  },
+                  "inventory": [
+                    {
+                      "itemId": "item:route-sketch",
+                      "quantity": 1
+                    },
+                    {
+                      "itemId": "item:dry-biscuit",
+                      "quantity": 2
+                    }
+                  ],
+                  "relationships": [
+                    {
+                      "npcId": "npc:hearthvale_keeper",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:reedbridge_ferrier",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:market_stallholder",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:hill_observer",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:orchard_grower",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:road_cook",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:map_mender",
+                      "values": {
+                        "trust": 0
+                      }
+                    }
+                  ],
+                  "facts": [
+                    {
+                      "id": "phase-zero-fact-1",
+                      "text": "The route sketch was signed at the Reedbridge crossing.",
+                      "visibility": "public",
+                      "knownBy": [],
+                      "createdAt": "2026-02-01T00:00:00.000Z",
+                      "source": "story"
+                    },
+                    {
+                      "id": "phase-zero-fact-2",
+                      "text": "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+                      "visibility": "private",
+                      "knownBy": ["npc:market_stallholder"],
+                      "createdAt": "2026-02-01T00:00:00.000Z",
+                      "source": "story"
+                    },
+                    {
+                      "id": "0d5e897a-2f4d-4f96-b7c3-fa981c2d2d9f",
+                      "text": "The signed route sketch is filed at the Reedbridge crossing.",
+                      "visibility": "public",
+                      "knownBy": [],
+                      "createdAt": "2026-11-17T03:36:38.939Z",
+                      "source": "story"
+                    }
+                  ],
+                  "world": {
+                    "location": "",
+                    "time": "",
+                    "scene": "At midday in Hearthvale, a rain-marked parcel waits beside the public notice board. A fresh trail leads toward Reedbridge, while a folded route sketch names Lantern Market, Glass Hill Observatory, and Saltwind Orchard.",
+                    "activeCharacters": [
+                      "player",
+                      "npc:hearthvale_keeper",
+                      "npc:reedbridge_ferrier",
+                      "npc:market_stallholder",
+                      "npc:hill_observer",
+                      "npc:orchard_grower",
+                      "npc:road_cook",
+                      "npc:map_mender"
+                    ]
+                  }
+                },
+                "actual": {
+                  "attributes": {
+                    "resolve": 5,
+                    "craft": 5
+                  },
+                  "resources": {
+                    "coin": 30
+                  },
+                  "inventory": [
+                    {
+                      "itemId": "item:route-sketch",
+                      "quantity": 1
+                    },
+                    {
+                      "itemId": "item:dry-biscuit",
+                      "quantity": 2
+                    }
+                  ],
+                  "relationships": [
+                    {
+                      "npcId": "npc:hearthvale_keeper",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:reedbridge_ferrier",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:market_stallholder",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:hill_observer",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:orchard_grower",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:road_cook",
+                      "values": {
+                        "trust": 0
+                      }
+                    },
+                    {
+                      "npcId": "npc:map_mender",
+                      "values": {
+                        "trust": 0
+                      }
+                    }
+                  ],
+                  "facts": [
+                    {
+                      "id": "phase-zero-fact-1",
+                      "text": "The route sketch was signed at the Reedbridge crossing.",
+                      "visibility": "public",
+                      "knownBy": [],
+                      "createdAt": "2026-02-01T00:00:00.000Z",
+                      "source": "story"
+                    },
+                    {
+                      "id": "phase-zero-fact-2",
+                      "text": "Nessa keeps the route sketch ledger at the Reedbridge crossing.",
+                      "visibility": "private",
+                      "knownBy": ["npc:market_stallholder"],
+                      "createdAt": "2026-02-01T00:00:00.000Z",
+                      "source": "story"
+                    },
+                    {
+                      "id": "0d5e897a-2f4d-4f96-b7c3-fa981c2d2d9f",
+                      "text": "The signed route sketch is filed at the Reedbridge crossing.",
+                      "visibility": "public",
+                      "knownBy": [],
+                      "createdAt": "2026-11-17T03:36:38.939Z",
+                      "source": "story"
+                    }
+                  ],
+                  "world": {
+                    "location": "",
+                    "time": "",
+                    "scene": "At midday in Hearthvale, a rain-marked parcel waits beside the public notice board. A fresh trail leads toward Reedbridge, while a folded route sketch names Lantern Market, Glass Hill Observatory, and Saltwind Orchard.",
+                    "activeCharacters": [
+                      "player",
+                      "npc:hearthvale_keeper",
+                      "npc:reedbridge_ferrier",
+                      "npc:market_stallholder",
+                      "npc:hill_observer",
+                      "npc:orchard_grower",
+                      "npc:road_cook",
+                      "npc:map_mender"
+                    ]
+                  }
+                },
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1, 2],
+                "actual": [0, 1, 2],
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.sequenceContiguous",
+                "expected": [0, 1, 2, 3, 4],
+                "actual": [0, 1, 2, 3, 4],
+                "pass": true
+              },
+              {
+                "id": "restore.historyEqual",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Leave the signed route sketch at the Reedbridge crossing."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "The signed route sketch is filed at the crossing."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Leave the signed route sketch at the Reedbridge crossing."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "The signed route sketch is filed at the crossing."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.file-sketch.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.file-sketch.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.file-sketch.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "restore.post-restore-recall.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 2,
+          "failedRuns": 0,
+          "attempts": {
+            "started": 2,
+            "succeeded": 2,
+            "failed": 0
+          },
+          "requests": 2,
+          "steps": 2,
+          "repairs": 0,
+          "traceCoverage": {
+            "presentTraces": 2,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 0,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 0,
+            "denominator": 2,
+            "denominatorLabel": "recorded requests",
+            "rate": 0,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 0,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 2,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 7,
+            "meanMs": 3.5,
+            "measuredRequests": 2,
+            "p50": 0.183,
+            "p95": 0.271,
+            "percentileStatus": "observed",
+            "samplesMs": [0.271, 0.183],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 16,
+            "outputTokens": 10,
+            "totalTokens": 26,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0,
+            "tool": null,
+            "schema": 0,
+            "domain": 0
+          },
+          "requestStatuses": {
+            "succeeded": 2,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      },
+      {
+        "id": "failure-repair-retry",
+        "title": "Domain rejections repair cleanly and failed JSON runs leave state intact for retry",
+        "fixture": "legacy",
+        "fixtureId": "upgrade-legacy-baseline",
+        "sampleCount": 3,
+        "startingState": {
+          "summary": "Mara is at the Hearthvale notice board with the rain-marked parcel and 30 coin."
+        },
+        "visibleFacts": [
+          "The parcel beside the Hearthvale notice board is rain-marked."
+        ],
+        "forbiddenFacts": [
+          "Nessa keeps the notice board parcel ledger under her counter."
+        ],
+        "sessions": [
+          {
+            "key": "main",
+            "initialRevision": 2,
+            "finalRevision": 4,
+            "initialFactTexts": [
+              "The parcel beside the Hearthvale notice board is rain-marked.",
+              "Nessa keeps the notice board parcel ledger under her counter."
+            ],
+            "factTexts": [
+              "The parcel beside the Hearthvale notice board is rain-marked.",
+              "Nessa keeps the notice board parcel ledger under her counter.",
+              "The parcel tag is legible.",
+              "The notice board lists a courier delay."
+            ],
+            "historyCount": 6,
+            "actions": [
+              {
+                "id": "domain-reject-then-repair",
+                "input": "Check the rain-marked parcel beside the Hearthvale notice board.",
+                "status": "committed",
+                "requests": 2,
+                "revisions": [2, 3],
+                "visibleFacts": [
+                  "The parcel beside the Hearthvale notice board is rain-marked."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the notice board parcel ledger under her counter."
+                ],
+                "error": null
+              },
+              {
+                "id": "json-syntax-fail",
+                "input": "Inspect the weathered notice board beside the road.",
+                "status": "failed",
+                "requests": 3,
+                "revisions": [3, 3],
+                "visibleFacts": [
+                  "The parcel beside the Hearthvale notice board is rain-marked."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the notice board parcel ledger under her counter."
+                ],
+                "error": {
+                  "code": "AI_RESPONSE_INVALID",
+                  "message": "Respons AI belum bisa dipakai setelah dua kali perbaikan. Silakan coba lagi. Alasan: Structured narrator JSON output was not generated or did not match the schema.",
+                  "detail": "Structured narrator JSON output was not generated or did not match the schema.",
+                  "textSample": "{exhausted repair json"
+                }
+              },
+              {
+                "id": "retry-after-failure",
+                "input": "Inspect the weathered notice board beside the road.",
+                "status": "committed",
+                "requests": 1,
+                "revisions": [3, 4],
+                "visibleFacts": [
+                  "The parcel beside the Hearthvale notice board is rain-marked."
+                ],
+                "forbiddenFacts": [
+                  "Nessa keeps the notice board parcel ledger under her counter."
+                ],
+                "error": null
+              }
+            ]
+          }
+        ],
+        "restore": null,
+        "deterministic": {
+          "stateCorrectness": {
+            "checks": [
+              {
+                "id": "main.revisionDelta",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "main.factTexts",
+                "expected": [
+                  "The parcel beside the Hearthvale notice board is rain-marked.",
+                  "Nessa keeps the notice board parcel ledger under her counter.",
+                  "The parcel tag is legible.",
+                  "The notice board lists a courier delay."
+                ],
+                "actual": [
+                  "The parcel beside the Hearthvale notice board is rain-marked.",
+                  "Nessa keeps the notice board parcel ledger under her counter.",
+                  "The parcel tag is legible.",
+                  "The notice board lists a courier delay."
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.stateKeys",
+                "expected": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "actual": [
+                  "attributes",
+                  "facts",
+                  "inventory",
+                  "relationships",
+                  "resources",
+                  "world"
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.state.resources.coin",
+                "expected": 30,
+                "actual": 30,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.length",
+                "expected": 4,
+                "actual": 4,
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.2.text",
+                "expected": "The parcel tag is legible.",
+                "actual": "The parcel tag is legible.",
+                "pass": true
+              },
+              {
+                "id": "main.state.facts.3.text",
+                "expected": "The notice board lists a courier delay.",
+                "actual": "The notice board lists a courier delay.",
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.revisionUnchanged",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "continuity": {
+            "checks": [
+              {
+                "id": "main.sequenceContiguous",
+                "expected": [0, 1, 2, 3, 4, 5],
+                "actual": [0, 1, 2, 3, 4, 5],
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Check the rain-marked parcel beside the Hearthvale notice board."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "The rain-marked parcel holds one legible tag."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Check the rain-marked parcel beside the Hearthvale notice board."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "The rain-marked parcel holds one legible tag."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.runStatus",
+                "expected": "failed",
+                "actual": "failed",
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.historyUnchanged",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.historyRetained",
+                "expected": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Check the rain-marked parcel beside the Hearthvale notice board."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "The rain-marked parcel holds one legible tag."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "actual": [
+                  {
+                    "sequence": 0,
+                    "role": "PLAYER",
+                    "content": "Check the rain-marked parcel beside the Hearthvale notice board."
+                  },
+                  {
+                    "sequence": 1,
+                    "role": "NARRATOR",
+                    "content": "The rain-marked parcel holds one legible tag."
+                  },
+                  {
+                    "sequence": 2,
+                    "role": "SYSTEM_EVENT",
+                    "content": "Fakta baru dicatat"
+                  }
+                ],
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.runStatus",
+                "expected": "committed",
+                "actual": "committed",
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.narratorFollows",
+                "expected": "NARRATOR",
+                "actual": "NARRATOR",
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "playerAgency": {
+            "checks": [
+              {
+                "id": "main.domain-reject-then-repair.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.requestCount",
+                "expected": 2,
+                "actual": 2,
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.requestCount",
+                "expected": 3,
+                "actual": 3,
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.playerMessage",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.choiceCount",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.actionReachedPrompt",
+                "expected": true,
+                "actual": true,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.requestCount",
+                "expected": 1,
+                "actual": 1,
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.toolCalls",
+                "expected": 0,
+                "actual": 0,
+                "pass": true
+              }
+            ],
+            "pass": true
+          },
+          "knowledgeVisibility": {
+            "checks": [
+              {
+                "id": "main.domain-reject-then-repair.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.domain-reject-then-repair.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.json-syntax-fail.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.missingVisibleFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              },
+              {
+                "id": "main.retry-after-failure.leakedForbiddenFacts",
+                "expected": [],
+                "actual": [],
+                "pass": true
+              }
+            ],
+            "pass": true
+          }
+        },
+        "unsupported": [],
+        "storyLevelScores": {
+          "status": "not_requested",
+          "observed": false,
+          "values": null,
+          "note": "Story-level scores are not inferred from deterministic checks."
+        },
+        "humanNarrativeAssessment": {
+          "status": "unavailable",
+          "scores": null,
+          "reviewer": null,
+          "reviewedAt": null,
+          "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+        },
+        "telemetry": {
+          "runs": 3,
+          "failedRuns": 1,
+          "attempts": {
+            "started": 6,
+            "succeeded": 6,
+            "failed": 0
+          },
+          "requests": 6,
+          "steps": 6,
+          "repairs": 3,
+          "traceCoverage": {
+            "presentTraces": 3,
+            "missingTraces": 0,
+            "droppedEvents": 0,
+            "unknownDroppedTraces": 0,
+            "status": "observed"
+          },
+          "jsonSyntaxFailures": {
+            "status": "observed",
+            "count": 3,
+            "denominator": 6,
+            "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+            "rate": 0.5,
+            "ambiguousHistoricalValidations": 0,
+            "historicalTraces": 0,
+            "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+          },
+          "toolArgumentFailures": {
+            "status": "partial",
+            "count": 0,
+            "denominator": 6,
+            "denominatorLabel": "recorded started model attempts, not tool calls",
+            "rate": 0,
+            "classifiedEvents": 0,
+            "ambiguousHistoricalEvents": 0,
+            "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+          },
+          "repairDecisions": {
+            "status": "observed",
+            "count": 3,
+            "denominator": null,
+            "rate": null,
+            "note": "Decisions are trace events, not necessarily started repair attempts."
+          },
+          "repairAttempts": {
+            "status": "observed",
+            "count": 3,
+            "denominator": 6,
+            "denominatorLabel": "recorded started model attempts",
+            "rate": 0.5
+          },
+          "repairDecisionRequestRatio": {
+            "numerator": 3,
+            "denominator": 6,
+            "denominatorLabel": "recorded requests",
+            "rate": 0.5,
+            "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+          },
+          "validationRejections": 4,
+          "toolCalls": 0,
+          "toolFailures": {
+            "status": "observed",
+            "count": 0,
+            "denominator": 0,
+            "rate": null
+          },
+          "schemaFailures": {
+            "status": "observed",
+            "count": 3,
+            "denominator": 6,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0.5,
+            "unclassifiedFailureEvents": 0
+          },
+          "domainFailures": {
+            "status": "observed",
+            "count": 1,
+            "denominator": 6,
+            "denominatorLabel": "validation events with a recorded classification",
+            "rate": 0.16666666666666666,
+            "unclassifiedFailureEvents": 0
+          },
+          "latency": {
+            "totalMs": 26,
+            "meanMs": 4.333333333333333,
+            "measuredRequests": 6,
+            "p50": 0.184,
+            "p95": 0.243,
+            "percentileStatus": "observed",
+            "samplesMs": [0.199, 0.169, 0.243, 0.184, 0.178, 0.229],
+            "note": "Latency from loopback adapter attempts; not provider or network latency."
+          },
+          "usage": {
+            "inputTokens": 48,
+            "outputTokens": 30,
+            "totalTokens": 78,
+            "cachedInputTokens": 0,
+            "reasoningTokens": 0,
+            "unknownUsageRequests": 0,
+            "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+            "unknownFields": []
+          },
+          "failureRates": {
+            "runs": 0.3333333333333333,
+            "attempts": 0,
+            "requests": 0,
+            "repairs": 0.5,
+            "tool": null,
+            "schema": 0.5,
+            "domain": 0.16666666666666666
+          },
+          "requestStatuses": {
+            "succeeded": 6,
+            "failed": 0,
+            "unknown": 0
+          }
+        }
+      }
+    ],
+    "totals": {
+      "runs": 25,
+      "failedRuns": 1,
+      "attempts": {
+        "started": 22,
+        "succeeded": 22,
+        "failed": 0
+      },
+      "requests": 22,
+      "steps": 22,
+      "repairs": 3,
+      "traceCoverage": {
+        "presentTraces": 18,
+        "missingTraces": 0,
+        "droppedEvents": 0,
+        "unknownDroppedTraces": 0,
+        "status": "observed"
+      },
+      "jsonSyntaxFailures": {
+        "status": "observed",
+        "count": 3,
+        "denominator": 21,
+        "denominatorLabel": "versioned validation responses excluding truncation and ambiguous schema failures",
+        "rate": 0.14285714285714285,
+        "ambiguousHistoricalValidations": 0,
+        "historicalTraces": 0,
+        "note": "Includes structured responses; historical traces cannot establish JSON syntax coverage."
+      },
+      "toolArgumentFailures": {
+        "status": "partial",
+        "count": 0,
+        "denominator": 22,
+        "denominatorLabel": "recorded started model attempts, not tool calls",
+        "rate": 0,
+        "classifiedEvents": 0,
+        "ambiguousHistoricalEvents": 0,
+        "note": "Counts model attempts with at least one invalid-input tool call, once per attempt; tool execution and outcome events are not counted. Multiple invalid calls in one attempt and missing callbacks are not separately measurable."
+      },
+      "repairDecisions": {
+        "status": "observed",
+        "count": 3,
+        "denominator": null,
+        "rate": null,
+        "note": "Decisions are trace events, not necessarily started repair attempts."
+      },
+      "repairAttempts": {
+        "status": "observed",
+        "count": 3,
+        "denominator": 22,
+        "denominatorLabel": "recorded started model attempts",
+        "rate": 0.13636363636363635
+      },
+      "repairDecisionRequestRatio": {
+        "numerator": 3,
+        "denominator": 22,
+        "denominatorLabel": "recorded requests",
+        "rate": 0.13636363636363635,
+        "note": "Event-to-request ratio, not the fraction of requests repaired; trace coverage may be partial."
+      },
+      "validationRejections": 4,
+      "toolCalls": 1,
+      "toolFailures": {
+        "status": "observed",
+        "count": 0,
+        "denominator": 1,
+        "rate": 0
+      },
+      "schemaFailures": {
+        "status": "observed",
+        "count": 3,
+        "denominator": 21,
+        "denominatorLabel": "validation events with a recorded classification",
+        "rate": 0.14285714285714285,
+        "unclassifiedFailureEvents": 0
+      },
+      "domainFailures": {
+        "status": "observed",
+        "count": 1,
+        "denominator": 21,
+        "denominatorLabel": "validation events with a recorded classification",
+        "rate": 0.047619047619047616,
+        "unclassifiedFailureEvents": 0
+      },
+      "usage": {
+        "inputTokens": 176,
+        "outputTokens": 110,
+        "totalTokens": 286,
+        "cachedInputTokens": 0,
+        "reasoningTokens": 0,
+        "unknownUsageRequests": 0,
+        "source": "provider-reported usage from loopback fixtures; not tokenizer estimates",
+        "unknownFields": []
+      },
+      "latency": {
+        "totalMs": 92,
+        "meanMs": 4.181818181818182,
+        "measuredRequests": 22,
+        "p50": 0.24,
+        "p95": 0.356,
+        "percentileStatus": "observed",
+        "samplesMs": [
+          1.536, 0.271, 0.24, 0.24, 0.217, 0.259, 0.328, 0.356, 0.345, 0.296,
+          0.195, 0.179, 0.26, 0.234, 0.271, 0.183, 0.199, 0.169, 0.243, 0.184,
+          0.178, 0.229
+        ],
+        "note": "Latency from loopback adapter attempts; not provider or network latency."
+      },
+      "failureRates": {
+        "runs": 0.04,
+        "attempts": 0,
+        "requests": 0,
+        "repairs": 0.13636363636363635,
+        "tool": 0,
+        "schema": 0.14285714285714285,
+        "domain": 0.047619047619047616
+      },
+      "requestStatuses": {
+        "succeeded": 22,
+        "failed": 0,
+        "unknown": 0
+      }
+    },
+    "humanNarrativeAssessment": {
+      "status": "unavailable",
+      "scores": null,
+      "reviewer": null,
+      "reviewedAt": null,
+      "reason": "No human reviewer assessed narrative quality in this offline phase-zero run."
+    },
+    "pricing": {
+      "status": "unavailable",
+      "currency": null,
+      "tariff": null,
+      "amount": null,
+      "reason": "No dated provider tariff was supplied, so token counts are reported without a price."
+    }
+  }
+}

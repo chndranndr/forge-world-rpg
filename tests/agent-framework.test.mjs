@@ -3582,3 +3582,128 @@ test("1-A3: rejected effect repairs and same-key replay preserve committed state
   assert.deepEqual(db.getHistory(sessionId), historyAfterCommit);
   assert.deepEqual(events(), eventsAfterCommit);
 });
+
+test("ToolRejectedError classifies deterministic tool authorization rejections separately from tool_unavailable", async () => {
+  let telemetry;
+  const metadata = [];
+  const fake = transport({
+    create: () => jsonResponse(cacheCreateReply(Date.now() + 300_000)),
+    generate: (_body, call) =>
+      jsonResponse(
+        call === 1
+          ? toolReply("get_item_details", { itemId: "unknown-blade" })
+          : textReply(
+              JSON.stringify({
+                narrative: "The counter remains empty.",
+                effects: [],
+              }),
+            ),
+      ),
+  });
+  await withGlobalFetch(fake.fetch, () =>
+    agent.runNarrator(
+      makeInput({
+        onAttemptMetadata: (event) => metadata.push(event),
+        onContext: (value) => {
+          telemetry = value;
+        },
+        contextCache: {
+          client: new cacheModule.GeminiContextCache({ mode: "off" }),
+          databaseScope: {},
+        },
+      }),
+    ),
+  );
+  assert.ok(
+    telemetry.trace.events.some(
+      (event) =>
+        event.kind === "tool" && event.classification === "tool_rejected",
+    ),
+  );
+  assert.equal(
+    telemetry.trace.events.some(
+      (event) =>
+        event.kind === "tool" && event.classification === "tool_unavailable",
+    ),
+    false,
+  );
+  assert.ok(
+    metadata.some((entry) => entry.toolErrorCategory === "tool_rejected"),
+  );
+});
+
+test("cumulative tokenBudget halts mid-tool-loop and before repairs with token_budget_exceeded", async () => {
+  let midLoopTelemetry;
+  const midLoopFake = transport({
+    create: () => jsonResponse(cacheCreateReply(Date.now() + 300_000)),
+    generate: () =>
+      jsonResponse(
+        toolReply(
+          "get_item_details",
+          { itemId: "umbrella" },
+          { promptTokenCount: 25, candidatesTokenCount: 15 },
+        ),
+      ),
+  });
+  await assert.rejects(
+    withGlobalFetch(midLoopFake.fetch, () =>
+      agent.runNarrator(
+        makeInput({
+          tokenBudget: 35,
+          onContext: (value) => {
+            midLoopTelemetry = value;
+          },
+          contextCache: {
+            client: new cacheModule.GeminiContextCache({ mode: "off" }),
+            databaseScope: {},
+          },
+        }),
+      ),
+    ),
+    (error) => error instanceof runtimeModule.NarratorTokenBudgetError,
+  );
+  assert.equal(midLoopFake.generated.length, 1);
+  assert.equal(
+    midLoopTelemetry.trace.events.find((event) => event.kind === "outcome")
+      ?.classification,
+    "token_budget_exceeded",
+  );
+
+  let preRepairTelemetry;
+  const preRepairFake = transport({
+    create: () => jsonResponse(cacheCreateReply(Date.now() + 300_000)),
+    generate: () =>
+      jsonResponse(
+        textReply(
+          JSON.stringify({
+            narrative: "Invalid effect.",
+            effects: [{ type: "RESOURCE_CHANGE", operation: "ADD", value: 1 }],
+          }),
+          { promptTokenCount: 40, candidatesTokenCount: 20 },
+        ),
+      ),
+  });
+  await assert.rejects(
+    withGlobalFetch(preRepairFake.fetch, () =>
+      agent.runNarrator(
+        makeInput({
+          tokenBudget: 50,
+          onContext: (value) => {
+            preRepairTelemetry = value;
+          },
+          contextCache: {
+            client: new cacheModule.GeminiContextCache({ mode: "off" }),
+            databaseScope: {},
+          },
+        }),
+      ),
+    ),
+    (error) => error instanceof runtimeModule.NarratorTokenBudgetError,
+  );
+  assert.equal(preRepairFake.generated.length, 1);
+  assert.equal(
+    preRepairTelemetry.trace.events.find((event) => event.kind === "outcome")
+      ?.classification,
+    "token_budget_exceeded",
+  );
+});

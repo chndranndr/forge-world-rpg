@@ -246,7 +246,9 @@
         "npm.cmd run doctor (203/203 tests; client/server typecheck, format, and builds passed on 2026-10-22)",
         "npm.cmd run doctor (historical: 237/237 tests; client/server typecheck, format, and client/server production builds passed)",
         "node --test --test-concurrency=1 tests/server-db.test.mjs (32 passed on 2026-11-02; disposable SQLite)",
-        "npm.cmd run doctor (2026-11-02: failed during TypeScript checks in shared/validation.ts; test and build stages did not run)"
+        "npm.cmd run doctor (2026-11-02: failed during TypeScript checks in shared/validation.ts; test and build stages did not run)",
+        "npm.cmd run doctor && npm.cmd run eval (2026-11-17 Stage A commit bacf64b: 420/420 tests, client/server typecheck, prettier, builds, and offline eval passed)",
+        "npm.cmd run doctor && npm.cmd run eval (2026-11-17 Stage B Wave 1: 432/432 tests, client/server typecheck, prettier, builds, offline eval, and graphify update passed; Wave 2 baseline in .audit/phase0-baseline-2026-11-17.json; Wave 2 live smoke in .audit/phase1-live-smoke-2026-11-17.json NOT VERIFIED: Gemini gemini-4-hydrogen 503 UNAVAILABLE, OpenRouter google/gemini-3.8-flash opening succeeded then movement HTTP 400)"
       ]
     },
     "repository_commands": {
@@ -389,8 +391,8 @@
     },
     {
       "capability": "persistence",
-      "gap": "Browser transfer/read-back passed on the canonical origin for an isolated fixture with 1 game, 1 session, and 1 message; the legacy IndexedDB remained intact. Schema v10 compatibility was checked with disposable SQLite, including missing receipt-table recovery, preserving existing receipts through backup/restore, and v9 upgrade. Saved-session creation does not use receipts for retry idempotency. Broad multi-save migration and browser rollback acceptance remain open.",
-      "next_step": "Implement retry-safe saved-session creation if required, and exercise a multi-session legacy profile and browser rollback before closing persistence acceptance."
+      "gap": "Browser transfer/read-back passed on the canonical origin for an isolated fixture with 1 game, 1 session, and 1 message; the legacy IndexedDB remained intact. Schema v10–v13 migrations (including session_start_requests/session_start_results receipt idempotency, world_events v12, and ai_requests v13) were verified with disposable SQLite, including missing-table recovery, preserving existing receipts through backup/restore, and multi-session/v1–v5 portable quest save import. Broad archival multi-save migration and browser rollback acceptance remain open.",
+      "next_step": "Exercise broad multi-session legacy archives and browser rollback checks before closing persistence acceptance."
     },
     {
       "capability": "turn_flow",

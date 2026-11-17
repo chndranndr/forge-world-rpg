@@ -1,5 +1,6 @@
 import { narratorWireText } from "./narrator-wire.mjs";
 
+import { APICallError } from "ai";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "vite";
@@ -2527,4 +2528,199 @@ test("an invalid proposal reply is repaired inside the shared four-request cap, 
   );
   assert.ok(calls.length <= 4, String(calls.length));
   assert.equal(calls.length, 4);
+});
+
+test("runQuestProposal uses structured output on Gemini/OpenRouter, legacy on custom, and shares tokenBudget", async () => {
+  const { calls: geminiCalls, generateText: geminiGen } = proposalCalls([
+    {
+      narrative: "Aiko nods.",
+      effects: [],
+      questProposal: "requested",
+    },
+    { questProposal: proposalCandidate },
+  ]);
+  let telemetry;
+  await agent.runNarrator(
+    makeInput({
+      session: makeSession("gemini"),
+      questProposals: { existingTitles: [] },
+      onContext: (value) => {
+        telemetry = value;
+      },
+    }),
+    { generateText: geminiGen },
+  );
+  assert.ok(
+    geminiCalls[1].output,
+    "gemini questProposal should use Output.object",
+  );
+  const geminiOutcome = telemetry.trace.events.find(
+    (event) => event.kind === "outcome",
+  );
+  assert.equal(geminiOutcome?.outputMode, "structured");
+  assert.equal(
+    telemetry.trace.events.filter((event) => event.kind === "outcome").length,
+    1,
+  );
+
+  const customSession = makeSession("custom");
+  const customCalls = [];
+  const customTraces = [];
+  const customRes = await agent.runNarrator(
+    makeInput({
+      session: customSession,
+      providerBaseURL: "http://127.0.0.1:11434/v1",
+      questProposals: { existingTitles: [] },
+      onContext: (value) => {
+        customTraces.push(value.trace);
+      },
+    }),
+    {
+      generateText: async (options) => {
+        customCalls.push(options);
+        if (customCalls.length === 1) {
+          return {
+            text: JSON.stringify({
+              narrative: "Aiko waves.",
+              effects: [],
+              questProposal: "requested",
+            }),
+          };
+        }
+        if (customCalls.length === 2) {
+          return { text: "{not-json" };
+        }
+        if (customCalls.length === 3) {
+          return { text: JSON.stringify({ questProposal: { title: "Bad" } }) };
+        }
+        return { text: JSON.stringify({ questProposal: proposalCandidate }) };
+      },
+    },
+  );
+  assert.equal(customCalls.length, 4);
+  assert.equal(customCalls[1].output, undefined);
+  assert.deepEqual(customRes.response.questProposal, proposalCandidate);
+  const customValidations = customTraces[0].events.filter(
+    (event) => event.kind === "validation",
+  );
+  assert.deepEqual(
+    customValidations.map((event) => event.classification),
+    [null, "json_syntax_invalid", "response_schema_invalid", null],
+  );
+
+  const fallbackCalls = [];
+  const fallbacks = [];
+  const fallbackResult = await agent.runNarrator(
+    makeInput({
+      session: makeSession("openrouter"),
+      questProposals: { existingTitles: [] },
+      onFallback: (event) => fallbacks.push(event),
+    }),
+    {
+      generateText: async (options) => {
+        fallbackCalls.push(options);
+        if (fallbackCalls.length === 1) {
+          return {
+            text: JSON.stringify({
+              narrative: "Aiko beckons.",
+              effects: [],
+              questProposal: "requested",
+            }),
+          };
+        }
+        if (fallbackCalls.length === 2) {
+          throw new APICallError({
+            message: "response_format json_schema unsupported",
+            url: "https://openrouter.ai/api/v1/chat/completions",
+            requestBodyValues: {},
+            statusCode: 400,
+            responseHeaders: {},
+            responseBody: '{"error":{"message":"json_schema unsupported"}}',
+            isRetryable: false,
+          });
+        }
+        return { text: JSON.stringify({ questProposal: proposalCandidate }) };
+      },
+    },
+  );
+  assert.equal(fallbackCalls.length, 3);
+  assert.ok(fallbackCalls[1].output);
+  assert.equal(fallbackCalls[2].output, undefined);
+  assert.equal(fallbacks.length, 1);
+  assert.equal(fallbacks[0].outputMode, "legacy_fallback");
+  assert.deepEqual(fallbackResult.response.questProposal, proposalCandidate);
+
+  let skipProposalCalls = 0;
+  const skippedProposal = await agent.runNarrator(
+    makeInput({
+      tokenBudget: 15,
+      questProposals: { existingTitles: [] },
+    }),
+    {
+      generateText: async (request) => {
+        skipProposalCalls += 1;
+        await request.onLanguageModelCallStart?.({ callId: "skip-1" });
+        await request.onLanguageModelCallEnd?.({
+          callId: "skip-1",
+          usage: { inputTokens: 10, outputTokens: 10, totalTokens: 20 },
+          finishReason: "stop",
+          performance: {},
+        });
+        return {
+          text: JSON.stringify({
+            narrative: "Aiko whispers.",
+            effects: [],
+            questProposal: "requested",
+          }),
+        };
+      },
+    },
+  );
+  assert.equal(skipProposalCalls, 1);
+  assert.equal("questProposal" in skippedProposal.response, false);
+
+  let budgetCalls = 0;
+  let budgetTelemetry;
+  await assert.rejects(
+    agent.runNarrator(
+      makeInput({
+        tokenBudget: 15,
+        questProposals: { existingTitles: [] },
+        onContext: (value) => {
+          budgetTelemetry = value;
+        },
+      }),
+      {
+        generateText: async (request) => {
+          budgetCalls += 1;
+          const callId = `budget-${budgetCalls}`;
+          await request.onLanguageModelCallStart?.({ callId });
+          await request.onLanguageModelCallEnd?.({
+            callId,
+            usage: { inputTokens: 6, outputTokens: 4, totalTokens: 10 },
+            finishReason: "stop",
+            performance: {},
+          });
+          if (budgetCalls === 1) {
+            return {
+              text: JSON.stringify({
+                narrative: "Aiko whispers.",
+                effects: [],
+                questProposal: "requested",
+              }),
+            };
+          }
+          return {
+            text: JSON.stringify({ questProposal: { title: "Incomplete" } }),
+          };
+        },
+      },
+    ),
+    (error) => error instanceof runtimeModule.NarratorTokenBudgetError,
+  );
+  assert.equal(budgetCalls, 2);
+  const outcome = budgetTelemetry.trace.events.find(
+    (event) => event.kind === "outcome",
+  );
+  assert.equal(outcome.classification, "token_budget_exceeded");
 });

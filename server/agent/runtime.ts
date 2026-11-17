@@ -25,6 +25,7 @@ const MAX_STEPS = 3;
 const MAX_REPAIRS = 2;
 const MAX_EXTRA_REPAIR_REQUESTS = 1;
 export const MAX_TOTAL_REQUESTS = MAX_STEPS + MAX_EXTRA_REPAIR_REQUESTS;
+export const MAX_RUN_TOTAL_TOKENS = 160_000;
 const MAX_OUTPUT_TOKENS = 4_096;
 // Providers such as Gemini count hidden reasoning inside the output cap. Tool
 // steps only emit small tool calls, but a narrative JSON that needs ~1.000
@@ -108,16 +109,37 @@ export interface AgentTask<TResult> {
   }): AgentRequest;
 }
 
+export interface AttemptMetadataEvent {
+  step: number;
+  phase?: "initial" | "repair";
+  outputMode?: AgentTraceOutputMode | null;
+  schemaErrorCategory?: AgentTraceClassification | null;
+  toolErrorCategory?: AgentTraceClassification | null;
+}
+
+export interface AttemptFallbackEvent {
+  provider: ProviderId;
+  model: string;
+  outputMode: "legacy_fallback";
+  classification: "provider_incompatible";
+  attempt: number;
+}
+
 export interface AgentRunInput<TResult> {
   provider: ProviderId;
   model: string;
   prepare(signal: AbortSignal): AgentTask<TResult>;
   onAttemptStart: (event: AttemptEvent) => void | Promise<void>;
   onAttemptFinish: (event: AttemptEvent) => void | Promise<void>;
+  onAttemptMetadata?: (event: AttemptMetadataEvent) => void | Promise<void>;
+  onFallback?: (event: AttemptFallbackEvent) => void;
+  onUsage?: (usedTokens: number) => void;
   onTrace?: (event: AgentTraceInput) => void;
   signal?: AbortSignal;
   /** Hard request cap for this run, at most MAX_TOTAL_REQUESTS. */
   requestBudget?: number;
+  /** Hard cumulative token cap for this run, at most MAX_RUN_TOTAL_TOKENS. */
+  tokenBudget?: number;
 }
 
 export interface AgentRunOptions {
@@ -161,6 +183,15 @@ export class NarratorContentFilteredError extends Error {
       "Provider menolak respons narrator karena kebijakan konten. Ganti model atau profil AI, atau kurangi detail adegan, lalu coba lagi.",
     );
     this.name = "NarratorContentFilteredError";
+  }
+}
+
+export class NarratorTokenBudgetError extends Error {
+  constructor() {
+    super(
+      "Batas token kumulatif run AI terlampaui. Ringkas konteks atau pilih model dengan respons lebih hemat.",
+    );
+    this.name = "NarratorTokenBudgetError";
   }
 }
 
@@ -267,6 +298,7 @@ function providerFailureClassification(
   provider: ProviderId,
 ): AgentTraceClassification | null {
   if (timedOut) return "timeout";
+  if (error instanceof NarratorTokenBudgetError) return "token_budget_exceeded";
   if (error instanceof NarratorContentFilteredError) return "content_filtered";
   if (InvalidToolInputError.isInstance(error)) return "tool_input_invalid";
   if (NoSuchToolError.isInstance(error)) return "tool_name_unknown";
@@ -323,6 +355,21 @@ export class AgentTraceCollector {
       dropped: this.#dropped,
     };
   }
+
+  replaceOutcome(event: Extract<AgentTraceInput, { kind: "outcome" }>): void {
+    const index = this.#events.findLastIndex(
+      (entry) => entry.kind === "outcome",
+    );
+    const stamped = {
+      ...event,
+      elapsedMs: Math.max(0, Math.round(performance.now() - this.#startedAt)),
+    } as AgentTraceEvent;
+    if (index >= 0) {
+      this.#events[index] = stamped;
+      return;
+    }
+    this.push(event);
+  }
 }
 
 function readTokenCount(value: unknown): number | null {
@@ -358,6 +405,16 @@ function usageDetails(
   };
 }
 
+function usageTokens(usage: LanguageModelUsage | undefined): number {
+  if (!usage) return 0;
+  const total = readTokenCount(usage.totalTokens);
+  if (total !== null) return total;
+  return (
+    (readTokenCount(usage.inputTokens) ?? 0) +
+    (readTokenCount(usage.outputTokens) ?? 0)
+  );
+}
+
 function normalizeFinishReason(value: unknown): AgentTraceFinishReason | null {
   return typeof value === "string" && FINISH_REASONS.has(value)
     ? (value as AgentTraceFinishReason)
@@ -371,6 +428,10 @@ export async function runAgent<TResult>(
   const requestBudget = Math.min(
     input.requestBudget ?? MAX_TOTAL_REQUESTS,
     MAX_TOTAL_REQUESTS,
+  );
+  const tokenBudget = Math.min(
+    input.tokenBudget ?? MAX_RUN_TOTAL_TOKENS,
+    MAX_RUN_TOTAL_TOKENS,
   );
   const controller = new AbortController();
   let timedOut = false;
@@ -410,8 +471,20 @@ export async function runAgent<TResult>(
   };
 
   const attempts = new Map<string, { step: number; startedAt: number }>();
+  const pendingMetadata: Promise<void>[] = [];
+  const queueMetadata = (event: AttemptMetadataEvent) => {
+    if (!input.onAttemptMetadata) return;
+    pendingMetadata.push(
+      Promise.resolve()
+        .then(() => input.onAttemptMetadata?.(event))
+        .catch((error) => {
+          latchError(error);
+        }),
+    );
+  };
   let attemptCount = 0;
   let generationCount = 0;
+  let usedTokens = 0;
   let currentPhase: "initial" | "repair" = "initial";
   let currentOutputMode: AgentTraceOutputMode | null = null;
   let allowedToolNames: ReadonlySet<string> = new Set<string>();
@@ -445,12 +518,23 @@ export async function runAgent<TResult>(
     const attempt = attempts.get(callId);
     if (!attempt) return;
     attempts.delete(callId);
+    const stepTokens = usageTokens(usage);
+    if (stepTokens > 0) {
+      usedTokens += stepTokens;
+      input.onUsage?.(usedTokens);
+    }
     const details = usageDetails(input.provider, usage);
     const normalizedReason = finishReason ?? null;
     const modelClassification =
       classification === undefined
         ? finishReasonClassification(normalizedReason)
         : classification;
+    const isToolClassification =
+      modelClassification === "tool_input_invalid" ||
+      modelClassification === "tool_name_unknown" ||
+      modelClassification === "tool_arguments_invalid" ||
+      modelClassification === "tool_rejected" ||
+      modelClassification === "tool_unavailable";
     try {
       await input.onAttemptFinish({
         step: attempt.step,
@@ -465,6 +549,25 @@ export async function runAgent<TResult>(
         finishReason: normalizedReason,
         ...details,
       });
+      if (isToolClassification) {
+        await input.onAttemptMetadata?.({
+          step: attempt.step,
+          phase: currentPhase,
+          outputMode: currentOutputMode,
+          toolErrorCategory: modelClassification,
+        });
+      } else if (
+        modelClassification === "provider_incompatible" ||
+        modelClassification === "content_filtered" ||
+        modelClassification === "output_truncated"
+      ) {
+        await input.onAttemptMetadata?.({
+          step: attempt.step,
+          phase: currentPhase,
+          outputMode: currentOutputMode,
+          schemaErrorCategory: modelClassification,
+        });
+      }
       trace({
         kind: "model",
         attempt: attempt.step,
@@ -490,6 +593,9 @@ export async function runAgent<TResult>(
 
   try {
     controller.signal.throwIfAborted();
+    if (tokenBudget <= 0) {
+      throw new NarratorTokenBudgetError();
+    }
     const task = input.prepare(controller.signal);
     throwIfLatched();
     controller.signal.throwIfAborted();
@@ -511,6 +617,11 @@ export async function runAgent<TResult>(
             finishReason: null,
             cachedInputTokens: null,
             reasoningTokens: null,
+          });
+          await input.onAttemptMetadata?.({
+            step,
+            phase: currentPhase,
+            outputMode: currentOutputMode,
           });
           trace({
             kind: "model",
@@ -599,6 +710,23 @@ export async function runAgent<TResult>(
               : typeof toolOutput.error === "string"
                 ? toolOutput.error
                 : "";
+        const toolClassification: AgentTraceClassification | null =
+          toolOutput.type === "tool-result"
+            ? null
+            : InvalidToolInputError.isInstance(toolOutput.error)
+              ? "tool_input_invalid"
+              : NoSuchToolError.isInstance(toolOutput.error)
+                ? "tool_name_unknown"
+                : toolOutput.error instanceof Error &&
+                    toolOutput.error.name === "ToolRejectedError"
+                  ? "tool_rejected"
+                  : "tool_unavailable";
+        if (toolClassification && attemptCount > 0) {
+          queueMetadata({
+            step: attemptCount,
+            toolErrorCategory: toolClassification,
+          });
+        }
         trace({
           kind: "tool",
           name: allowedToolNames.has(toolCall.toolName)
@@ -607,14 +735,7 @@ export async function runAgent<TResult>(
           status: toolOutput.type === "tool-result" ? "succeeded" : "failed",
           resultChars,
           reason: failure ? failure.slice(0, 200) : null,
-          classification:
-            toolOutput.type === "tool-result"
-              ? null
-              : InvalidToolInputError.isInstance(toolOutput.error)
-                ? "tool_input_invalid"
-                : NoSuchToolError.isInstance(toolOutput.error)
-                  ? "tool_name_unknown"
-                  : "tool_unavailable",
+          classification: toolClassification,
         });
       },
     };
@@ -637,6 +758,9 @@ export async function runAgent<TResult>(
     }> {
       if (attemptCount >= attemptLimit || generationCount >= MAX_STEPS) {
         throw new Error(`Batas ${attemptLimit} request AI per run tercapai.`);
+      }
+      if (usedTokens >= tokenBudget) {
+        throw new NarratorTokenBudgetError();
       }
       generationCount += 1;
       currentPhase = isRepair ? "repair" : "initial";
@@ -672,6 +796,9 @@ export async function runAgent<TResult>(
             : {}),
           prepareStep: () => {
             controller.signal.throwIfAborted();
+            if (usedTokens >= tokenBudget) {
+              throw new NarratorTokenBudgetError();
+            }
             if (attemptCount >= attemptLimit) {
               throw new Error(
                 `Batas ${attemptLimit} request AI per run tercapai.`,
@@ -766,7 +893,7 @@ export async function runAgent<TResult>(
           const compatibilityFallback =
             !fallbackUsed &&
             generationCount === 1 &&
-            attemptCount === 1 &&
+            attemptCount <= 1 &&
             toolExecutionCount === 0 &&
             request.output !== undefined &&
             outputModeFor(request) === "structured" &&
@@ -806,14 +933,24 @@ export async function runAgent<TResult>(
           if (
             !fallbackUsed &&
             generationCount === 1 &&
-            attemptCount === 1 &&
+            attemptCount <= 1 &&
             toolExecutionCount === 0 &&
             request.output !== undefined &&
             outputModeFor(request) === "structured" &&
             (isSchemaOutputRefusal(error, input.provider) ||
               isGenericGeminiInvalidArgument(error, input.provider))
           ) {
+            if (usedTokens >= tokenBudget) {
+              throw new NarratorTokenBudgetError();
+            }
             fallbackUsed = true;
+            input.onFallback?.({
+              provider: input.provider,
+              model: input.model,
+              outputMode: "legacy_fallback",
+              classification: "provider_incompatible",
+              attempt: attemptCount,
+            });
             request = {
               ...request,
               output: undefined,
@@ -837,6 +974,12 @@ export async function runAgent<TResult>(
       if (result.finishReason === "length") {
         if (repairCount > 0) {
           terminalClassification = "output_truncated";
+          if (attemptCount > 0) {
+            queueMetadata({
+              step: attemptCount,
+              schemaErrorCategory: "output_truncated",
+            });
+          }
           throw new NarratorResponseError(
             "output_limit",
             repairCount,
@@ -886,11 +1029,18 @@ export async function runAgent<TResult>(
           classification: null,
         });
         recordOutcome("accepted", null);
+        await Promise.allSettled(pendingMetadata);
         controller.signal.throwIfAborted();
         throwIfLatched();
         return validation.value;
       }
       terminalClassification = validation.classification ?? null;
+      if (attemptCount > 0 && terminalClassification) {
+        queueMetadata({
+          step: attemptCount,
+          schemaErrorCategory: terminalClassification,
+        });
+      }
       trace({
         kind: "validation",
         status: "rejected",
@@ -913,6 +1063,9 @@ export async function runAgent<TResult>(
           result.text,
         );
       }
+      if (usedTokens >= tokenBudget) {
+        throw new NarratorTokenBudgetError();
+      }
       repairCount += 1;
       trace({ kind: "repair" });
       let repairRequest = task.repair({
@@ -932,11 +1085,13 @@ export async function runAgent<TResult>(
       result = await generateResponse(repairRequest, true, requestBudget);
     }
   } catch (error) {
-    recordOutcome(
-      "failed",
-      terminalClassification ??
-        providerFailureClassification(error, timedOut, input.provider),
-    );
+    const outcomeClassification =
+      error instanceof NarratorTokenBudgetError
+        ? "token_budget_exceeded"
+        : (terminalClassification ??
+          providerFailureClassification(error, timedOut, input.provider));
+    recordOutcome("failed", outcomeClassification);
+    await Promise.allSettled(pendingMetadata);
     throw error;
   } finally {
     closed = true;

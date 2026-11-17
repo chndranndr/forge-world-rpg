@@ -34,3 +34,7 @@ Phase 0-3 recovery remains blocked on live acceptance and unresolved NPC-private
 ## 2026-11-16 separate quest proposal call (supersedes the lexical guard)
 
 The narrator no longer writes quest text. It sets `questProposal: "requested"` as a one-bit signal. `runNarrator` then makes a second call whose prompt contains only player-visible information (action, accepted narrative, public and player-known facts, existing quest titles, public definition names). NPC private knowledge, narrator-only facts, memory hits and tool results never reach it. The call is limited by the remaining part of the 4-request run cap; an invalid reply is repaired within that cap and then fails the run with no writes. The server only enables it while queued proposals are below the limit. Full suite 420/420 and typechecks pass. Not verified live. Proposal text is not semantically grounded to committed events, so 3-T4 grounding stays open while the private-prose path is closed by construction.
+
+## 2026-11-17 Wave 1 reconciliation
+
+SQLite `SCHEMA_VERSION` is now `13` (preserving `world_events` v12 and quest tables unchanged). `PortableQuestSave` v1–v4 legacy import/validation coverage was expanded in `tests/quest-storage.test.mjs`, awaiting `@verifier` full-suite verification.

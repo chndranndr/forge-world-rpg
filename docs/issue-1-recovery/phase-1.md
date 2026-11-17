@@ -35,3 +35,9 @@ Root cause of earlier structured-output HTTP 400 `INVALID_ARGUMENT`:
 Phase 0-3 recovery remains blocked on direct Gemini live verification and unresolved NPC-private quest prose privacy.
 
 Separate generation for player-visible proposals remains an unresolved privacy design. It must account for the shared request budget and NPC-private inputs; no isolation implementation or privacy guarantee is claimed.
+
+## 2026-11-17 Wave 1 & Wave 2 reconciliation
+
+SQLite `SCHEMA_VERSION` is now `13` (`ai_requests` adds `phase`, `output_mode`, `schema_error_category`, `tool_error_category`, and `run_outcome` alongside `context_telemetry.trace_json`). Default Gemini model switched to `gemini-4-hydrogen`; see [Phase 0 inventory](phase-0.md#schema-save-migration-rollback-and-adapter-inventory-0-t3).
+
+Wave 1 offline verification passed (`npm.cmd run doctor` `432/432`, `npm.cmd run eval`, `graphify update .`). Wave 2 live smoke (`.audit/phase1-live-smoke-2026-11-17.json`) returned `NOT VERIFIED`: Gemini `gemini-4-hydrogen` `opening` failed HTTP 503 `UNAVAILABLE` (`latencyMs: 838`, `unknownUsageRequests: 1`); OpenRouter `google/gemini-3.8-flash` `opening` succeeded (`structured`, `3642/217/3859` tokens, `latencyMs: 3487`) and `movement` failed HTTP 400 (`AI_APICallError`, `latencyMs: 1122`, `unknownUsageRequests: 1`). Remaining offline caveats: `choices` phase still exposes read tools for existing tests, and `boundedToolDetail` throws when >4,000 chars.

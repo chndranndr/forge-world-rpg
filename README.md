@@ -109,7 +109,7 @@ Pesan narator dan NPC mendukung Markdown untuk paragraf, heading, penekanan, daf
 
 ## Format lorebook dan save
 
-SQLite memakai schema v12, termasuk tabel `world_events` untuk event run yang di-commit. Database versi sebelumnya dimigrasikan saat dibuka; receipt `session_start_requests` lama dipertahankan. Receipt lama tanpa hasil tersimpan tidak dapat diputar ulang dan menghasilkan `START_RECEIPT_UNAVAILABLE`, bukan membuat sesi baru. Tabel schema yang hilang dapat dibuat ulang, tetapi isinya tidak dipulihkan. Indeks pencarian turunan dibangun ulang dari data yang masih ada.
+SQLite memakai schema v13, termasuk tabel `world_events` untuk event run yang di-commit dan kolom diagnostik ledger `ai_requests`. Database versi sebelumnya dimigrasikan saat dibuka; receipt `session_start_requests` lama dipertahankan. Receipt lama tanpa hasil tersimpan tidak dapat diputar ulang dan menghasilkan `START_RECEIPT_UNAVAILABLE`, bukan membuat sesi baru. Tabel schema yang hilang dapat dibuat ulang, tetapi isinya tidak dipulihkan. Indeks pencarian turunan dibangun ulang dari data yang masih ada.
 
 Permintaan mulai sesi memakai ID permintaan dan fingerprint input. Server menyimpan sesi dan receipt dalam transaksi yang sama; pengulangan dengan ID dan input yang sama mengembalikan hasil tersimpan. ID yang sama dengan input berbeda ditolak. Jika sesi dihapus, hasil receipt tidak lagi tersedia dan pengulangan ditolak. Untuk sesi dari cerita tersimpan, browser menyimpan ID dan digest SHA-256 input yang belum dipastikan di `localStorage`, bukan isi input. Coba lagi dengan pilihan yang sama setelah respons hilang, termasuk setelah menutup tab. Jika pilihan berubah, browser meminta konfirmasi sebelum mengabaikan permintaan lama; tindakan itu dapat membuat sesi baru.
 

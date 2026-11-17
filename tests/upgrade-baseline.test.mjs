@@ -5,9 +5,19 @@ import { join } from "node:path";
 import test from "node:test";
 import { createServer } from "vite";
 import { narratorWireText } from "./narrator-wire.mjs";
+import {
+  PHASE_ZERO_CASES,
+  runPhaseZeroSuite,
+} from "../scripts/upgrade-phase-zero.mjs";
 const fixture = JSON.parse(
   readFileSync(
     new URL("./fixtures/upgrade-legacy.json", import.meta.url),
+    "utf8",
+  ),
+);
+const ragnarokFixture = JSON.parse(
+  readFileSync(
+    new URL("./fixtures/upgrade-ragnarok.json", import.meta.url),
     "utf8",
   ),
 );
@@ -842,4 +852,70 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     restoredExportA.quest.records.memoryNotes,
     exportedA.quest.records.memoryNotes,
   );
+});
+
+test("0-T1/0-T2/0-T4: runPhaseZeroSuite exercises all 10 baseline scenarios with failure/repair telemetry and latency percentiles", async () => {
+  const report = await runPhaseZeroSuite({
+    databaseApi,
+    turnApi,
+    fixtures: {
+      legacy: structuredClone(fixture),
+      ragnarok: structuredClone(ragnarokFixture),
+    },
+    providerKey,
+  });
+
+  assert.equal(report.caseCount, PHASE_ZERO_CASES.length);
+  assert.equal(report.caseCount, 10);
+  assert.equal(
+    report.deterministicPass,
+    true,
+    JSON.stringify(
+      report.cases
+        .filter((c) => !Object.values(c.deterministic).every((g) => g.pass))
+        .map((c) => ({
+          id: c.id,
+          failed: Object.entries(c.deterministic).flatMap(([k, g]) =>
+            g.checks
+              .filter((ch) => !ch.pass)
+              .map((ch) => ({ group: k, ...ch })),
+          ),
+        })),
+      null,
+      2,
+    ),
+  );
+  assert.deepEqual(report.fixtureIds, [
+    "upgrade-legacy-baseline",
+    "upgrade-ragnarok-baseline",
+  ]);
+  assert.equal(report.totals.failedRuns, 1);
+  assert.ok(report.totals.repairs >= 3);
+  assert.equal(report.totals.schemaFailures.status, "observed");
+  assert.ok(report.totals.schemaFailures.count >= 1);
+  assert.equal(report.totals.jsonSyntaxFailures.status, "observed");
+  assert.ok(report.totals.jsonSyntaxFailures.count >= 1);
+  assert.equal(report.totals.domainFailures.status, "observed");
+  assert.ok(report.totals.domainFailures.count >= 1);
+  assert.equal(report.totals.latency.percentileStatus, "observed");
+  assert.equal(typeof report.totals.latency.p50, "number");
+  assert.equal(typeof report.totals.latency.p95, "number");
+
+  const conflictCase = report.cases.find((c) => c.id === "conflicting-quests");
+  assert.ok(conflictCase);
+  assert.deepEqual(conflictCase.unsupported, []);
+  const branchesCase = report.cases.find(
+    (c) => c.id === "hero-criminal-redemption",
+  );
+  assert.ok(branchesCase);
+  assert.equal(branchesCase.sessions.length, 3);
+  assert.deepEqual(branchesCase.unsupported, []);
+  const failureCase = report.cases.find((c) => c.id === "failure-repair-retry");
+  assert.ok(failureCase);
+  assert.equal(failureCase.telemetry.failedRuns, 1);
+  assert.equal(failureCase.telemetry.repairs, 3);
+  assert.equal(failureCase.telemetry.domainFailures.status, "observed");
+  assert.equal(failureCase.telemetry.domainFailures.count, 1);
+  assert.equal(failureCase.telemetry.schemaFailures.status, "observed");
+  assert.ok(failureCase.telemetry.schemaFailures.count >= 3);
 });

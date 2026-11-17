@@ -349,11 +349,13 @@ export type AgentTraceClassification =
   | "tool_name_unknown"
   | "tool_arguments_invalid"
   | "tool_unavailable"
+  | "tool_rejected"
   | "effect_id_invalid"
   | "domain_rejected"
   | "content_filtered"
   | "output_truncated"
   | "timeout"
+  | "token_budget_exceeded"
   | "provider_incompatible"
   | "provider_error";
 

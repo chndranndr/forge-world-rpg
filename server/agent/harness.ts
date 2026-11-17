@@ -132,18 +132,62 @@ export function parseNarratorJson(text: string): unknown {
   }
 }
 
+export class ToolRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ToolRejectedError";
+  }
+}
+
+export type MemorySearchToolOutput = MemoryHit[];
+
+export interface NpcDetailsToolOutput {
+  id: string;
+  name: string;
+  description?: string;
+  personality: string[];
+  background?: string;
+  role?: string;
+  voice?: string;
+  goals: string[];
+  attributes?: Record<string, number>;
+  relationship: Record<string, number>;
+  knowledge: {
+    privateKnowledge: string[];
+    knownFacts: Array<{ id: string; text: string }>;
+  };
+}
+
+export interface ItemDetailsToolOutput {
+  id: string;
+  name: string;
+  description?: string;
+  stackable: boolean;
+  maxStack?: number;
+  consumable: boolean;
+  effects: ReturnType<typeof publicItemEffects>;
+  tags: string[];
+  quantity: number;
+}
+
+export type RunCheckToolOutput = CheckRecord;
+
 function npcDetails(
   session: GameSession,
   npcId: string,
   principalNpcId: string | undefined,
-) {
+): NpcDetailsToolOutput {
   if (!principalNpcId || npcId !== principalNpcId) {
-    throw new Error("NPC detail hanya tersedia untuk interlocutor terpilih.");
+    throw new ToolRejectedError(
+      "NPC detail hanya tersedia untuk interlocutor terpilih.",
+    );
   }
   const npc = session.definitionSnapshot.npcs.find(
     (entry) => entry.id === npcId,
   );
-  if (!npc) throw new Error("NPC ID tidak ada di snapshot session.");
+  if (!npc) {
+    throw new ToolRejectedError("NPC ID tidak ada di snapshot session.");
+  }
   const relationship =
     session.state.relationships.find((entry) => entry.npcId === npc.id)
       ?.values ?? {};
@@ -165,15 +209,22 @@ function npcDetails(
   };
 }
 
-function itemDetails(session: GameSession, itemId: string) {
+function itemDetails(
+  session: GameSession,
+  itemId: string,
+): ItemDetailsToolOutput {
   const item = session.definitionSnapshot.items.find(
     (entry) => entry.id === itemId,
   );
-  if (!item) throw new Error("Item ID tidak ada di snapshot session.");
+  if (!item) {
+    throw new ToolRejectedError("Item ID tidak ada di snapshot session.");
+  }
   const quantity =
     session.state.inventory.find((entry) => entry.itemId === itemId)
       ?.quantity ?? 0;
-  if (quantity <= 0) throw new Error("Item tidak ada di inventory session.");
+  if (quantity <= 0) {
+    throw new ToolRejectedError("Item tidak ada di inventory session.");
+  }
   return { ...item, effects: publicItemEffects(item.effects), quantity };
 }
 
@@ -529,7 +580,7 @@ export function createNarratorHarness(input: {
                 params.npcId !== undefined &&
                 params.npcId !== principalNpcId
               ) {
-                throw new Error(
+                throw new ToolRejectedError(
                   "NPC checks are limited to the server-selected interlocutor.",
                 );
               }
@@ -541,7 +592,7 @@ export function createNarratorHarness(input: {
               ]);
               if (usedCheck) {
                 if (usedCheck.key !== key) {
-                  throw new Error(
+                  throw new ToolRejectedError(
                     "Only one distinct check is allowed per narrator run.",
                   );
                 }
@@ -552,7 +603,9 @@ export function createNarratorHarness(input: {
                 session.state,
                 params,
               );
-              if (problems.length) throw new Error(problems.join("; "));
+              if (problems.length) {
+                throw new ToolRejectedError(problems.join("; "));
+              }
               const result = runCheck(
                 session.definitionSnapshot,
                 session.state,

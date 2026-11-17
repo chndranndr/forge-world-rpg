@@ -306,6 +306,10 @@ export const QuestProposalCandidateSchema = z.strictObject({
   stages: z.array(QuestProposalStageSchema).min(1).max(4),
 });
 
+export const QuestProposalEnvelopeSchema = z.strictObject({
+  questProposal: QuestProposalCandidateSchema.nullable(),
+});
+
 export type QuestProposalCandidate = z.infer<
   typeof QuestProposalCandidateSchema
 >;

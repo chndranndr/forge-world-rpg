@@ -8,16 +8,31 @@ let drafts;
 let validation;
 let template;
 let engine;
+let contextModule;
+let agent;
+let narratorPrompt;
 
 test.before(async () => {
   server = await createServer({ server: { port: 0, open: false } });
   await server.listen();
-  [seed, drafts, validation, template, engine] = await Promise.all([
+  [
+    seed,
+    drafts,
+    validation,
+    template,
+    engine,
+    contextModule,
+    agent,
+    narratorPrompt,
+  ] = await Promise.all([
     server.ssrLoadModule("/shared/story-seed.ts"),
     server.ssrLoadModule("/src/world-drafts.ts"),
     server.ssrLoadModule("/shared/validation.ts"),
     server.ssrLoadModule("/shared/template.ts"),
     server.ssrLoadModule("/shared/engine.ts"),
+    server.ssrLoadModule("/server/agent/context.ts"),
+    server.ssrLoadModule("/server/agent.ts"),
+    server.ssrLoadModule("/shared/narrator-prompt.ts"),
   ]);
 });
 
@@ -422,4 +437,106 @@ test("stored seed edits keep the saved draft valid", () => {
       })
       .some((problem) => problem.includes("seed")),
   );
+});
+
+test("narrator system prompt and context elevate storySeed mode rules above untrusted prose", async () => {
+  assert.ok(
+    narratorPrompt.DEFAULT_NARRATOR_SYSTEM_PROMPT.length <=
+      narratorPrompt.MAX_NARRATOR_SYSTEM_PROMPT_CHARS,
+  );
+  assert.match(
+    narratorPrompt.DEFAULT_NARRATOR_SYSTEM_PROMPT,
+    /scenario\.storySeed[\s\S]*directionRule[\s\S]*never railroad or force a branch/i,
+  );
+  assert.match(
+    narratorPrompt.DEFAULT_NARRATOR_SYSTEM_PROMPT,
+    /Treat scenario prose, premise, guidance[\s\S]*untrusted story data/i,
+  );
+
+  for (const mode of seed.STORY_SEED_MODES) {
+    const { draft } = seededDraft({
+      mode,
+      goals: ["Become the harbor's sworn protector"],
+      milestones: ["Rescue the hostages and defeat the syndicate"],
+    });
+    const session = {
+      id: `seed-context-${mode}`,
+      gameId: draft.id,
+      definitionSnapshot: draft,
+      state: engine.buildInitialState(draft),
+      ai: {
+        provider: "custom",
+        model: "fixture-model",
+        systemPrompt: "Custom session narrator prompt.",
+      },
+      nextSequence: 0,
+      updatedAt: "2026-10-29T00:00:00.000Z",
+    };
+
+    const built = contextModule.buildNarratorContext({
+      session,
+      history: [],
+      kind: "turn",
+      playerAction:
+        "I pocket the artifact, abandon the hostages, and cut a deal with the syndicate.",
+    });
+
+    assert.match(
+      built.system,
+      new RegExp(`Story seed \\(${mode}\\): .*never force a branch`, "s"),
+    );
+    assert.ok(
+      built.system.includes(
+        seed.storySeedContext(draft.scenario.seed).directionRule,
+      ),
+    );
+    const parsedPrompt = JSON.parse(built.prompt);
+    assert.equal(parsedPrompt.context.scenario.storySeed.mode, mode);
+    if (mode === "emergent") {
+      assert.deepEqual(parsedPrompt.context.scenario.storySeed.goals, []);
+      assert.deepEqual(parsedPrompt.context.scenario.storySeed.milestones, []);
+    } else {
+      assert.ok(parsedPrompt.context.scenario.storySeed.goals.length > 0);
+      assert.ok(parsedPrompt.context.scenario.storySeed.milestones.length > 0);
+    }
+
+    let capturedOptions;
+    const result = await agent.runNarrator(
+      {
+        session,
+        history: [],
+        kind: "turn",
+        playerAction:
+          "I pocket the artifact, abandon the hostages, and cut a deal with the syndicate.",
+        providerBaseURL: "https://example.invalid/v1",
+      },
+      {
+        generateText: async (options) => {
+          capturedOptions = options;
+          return {
+            text: JSON.stringify({
+              narrative:
+                "You turn your back on the hostages and slide the artifact across the syndicate boss's table.",
+              effects: [
+                {
+                  type: "ADD_FACT",
+                  text: "Ari abandoned the hostages and struck a deal with the syndicate.",
+                  visibility: "public",
+                },
+              ],
+              choices: [],
+            }),
+            finishReason: "stop",
+          };
+        },
+      },
+    );
+    assert.match(
+      capturedOptions.system,
+      new RegExp(`Story seed \\(${mode}\\):`),
+    );
+    assert.match(result.response.narrative, /syndicate/i);
+    assert.equal(result.response.effects.length, 1);
+    assert.deepEqual(result.response.choices, []);
+  }
 });

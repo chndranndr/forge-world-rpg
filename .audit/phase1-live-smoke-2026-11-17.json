@@ -1,0 +1,231 @@
+{
+  "status": "NOT VERIFIED",
+  "providers": [
+    {
+      "provider": "gemini",
+      "model": "gemini-4-hydrogen",
+      "status": "NOT VERIFIED",
+      "steps": [
+        {
+          "name": "session-start",
+          "status": "succeeded"
+        },
+        {
+          "name": "session-start-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening",
+          "status": "failed"
+        },
+        {
+          "name": "movement",
+          "status": "not-run"
+        },
+        {
+          "name": "opening-usage",
+          "status": "succeeded"
+        }
+      ],
+      "usage": {
+        "opening": {
+          "requests": 1,
+          "repairs": 0,
+          "statuses": {
+            "running": 0,
+            "succeeded": 0,
+            "failed": 1,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1
+          },
+          "schemaErrorCategories": {},
+          "toolErrorCategories": {},
+          "runOutcome": "failed",
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "cachedInputTokens": null,
+          "reasoningTokens": null,
+          "unknownUsageRequests": 1,
+          "latencyMs": 838
+        },
+        "movement": null
+      },
+      "diagnostics": {
+        "opening": {
+          "httpStatus": 503,
+          "errorName": "AI_APICallError",
+          "providerStatus": "UNAVAILABLE",
+          "providerReason": "unknown",
+          "messageCategories": ["model_routing"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "failed",
+              "outputMode": "structured",
+              "classification": "provider_error",
+              "finishReason": "unknown"
+            }
+          ]
+        },
+        "movement": null
+      },
+      "elapsedMs": 1274,
+      "error": {
+        "code": "RUN_FAILED",
+        "message": "Provider run did not succeed."
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "google/gemini-3.8-flash",
+      "status": "NOT VERIFIED",
+      "steps": [
+        {
+          "name": "session-start",
+          "status": "succeeded"
+        },
+        {
+          "name": "session-start-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement",
+          "status": "failed"
+        },
+        {
+          "name": "opening-usage",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-usage",
+          "status": "succeeded"
+        }
+      ],
+      "usage": {
+        "opening": {
+          "requests": 1,
+          "repairs": 0,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1
+          },
+          "schemaErrorCategories": {},
+          "toolErrorCategories": {},
+          "runOutcome": "accepted",
+          "inputTokens": 3642,
+          "outputTokens": 217,
+          "totalTokens": 3859,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "unknownUsageRequests": 0,
+          "latencyMs": 3487
+        },
+        "movement": {
+          "requests": 1,
+          "repairs": 0,
+          "statuses": {
+            "running": 0,
+            "succeeded": 0,
+            "failed": 1,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1
+          },
+          "schemaErrorCategories": {},
+          "toolErrorCategories": {},
+          "runOutcome": "failed",
+          "inputTokens": null,
+          "outputTokens": null,
+          "totalTokens": null,
+          "cachedInputTokens": null,
+          "reasoningTokens": null,
+          "unknownUsageRequests": 1,
+          "latencyMs": 1122
+        }
+      },
+      "diagnostics": {
+        "opening": {
+          "httpStatus": "unknown",
+          "errorName": "unknown",
+          "providerStatus": "unknown",
+          "providerReason": "unknown",
+          "messageCategories": ["unknown"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "succeeded",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "stop"
+            }
+          ]
+        },
+        "movement": {
+          "httpStatus": 400,
+          "errorName": "AI_APICallError",
+          "providerStatus": "unknown",
+          "providerReason": "unknown",
+          "messageCategories": ["unknown"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "failed",
+              "outputMode": "structured",
+              "classification": "provider_error",
+              "finishReason": "unknown"
+            }
+          ]
+        }
+      },
+      "elapsedMs": 4954,
+      "error": {
+        "code": "RUN_FAILED",
+        "message": "Provider run did not succeed."
+      }
+    }
+  ]
+}

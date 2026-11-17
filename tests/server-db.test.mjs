@@ -1764,7 +1764,7 @@ test("schema v11 world-event migration preserves start receipts and legacy cover
   const upgraded = new api.GameDatabase(databasePath);
   track(upgraded);
   const inspect = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(inspect.prepare("PRAGMA user_version").get().user_version, 12);
+  assert.equal(inspect.prepare("PRAGMA user_version").get().user_version, 13);
   assert.equal(
     inspect
       .prepare(
@@ -3853,7 +3853,44 @@ test("schema 8 upgrades AI request ledger for world seed attempts", (t) => {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     ) STRICT;
-    INSERT INTO ai_requests SELECT * FROM ai_requests_schema_v8;
+    INSERT INTO ai_requests (
+      id,
+      session_id,
+      request_id,
+      kind,
+      attempt,
+      provider,
+      model,
+      input_tokens,
+      output_tokens,
+      total_tokens,
+      cached_input_tokens,
+      reasoning_tokens,
+      status,
+      latency_ms,
+      finish_reason,
+      created_at,
+      updated_at
+    )
+    SELECT
+      id,
+      session_id,
+      request_id,
+      kind,
+      attempt,
+      provider,
+      model,
+      input_tokens,
+      output_tokens,
+      total_tokens,
+      cached_input_tokens,
+      reasoning_tokens,
+      status,
+      latency_ms,
+      finish_reason,
+      created_at,
+      updated_at
+    FROM ai_requests_schema_v8;
     DROP TABLE ai_requests_schema_v8;
     PRAGMA user_version = 8;
   `);
@@ -3900,4 +3937,164 @@ test("schema 8 upgrades AI request ledger for world seed attempts", (t) => {
   } finally {
     inspect.close();
   }
+});
+
+test("schema 12 ai_requests ledger migrates to schema 13 and aggregates usage annotations", (t) => {
+  const { db, databasePath, track } = withDb(t);
+  const started = start(db, definition("game-v12-ledger"), "session-v12-ledger")
+    .session.value;
+  const currentSession = db.getSession(started.id);
+  db.startRun({
+    sessionId: started.id,
+    requestId: "req-v12-existing",
+    inputHash: "hash-v12-existing",
+    expectedRevision: currentSession.revision,
+  });
+  const existingReq = db.startAiRequest({
+    sessionId: started.id,
+    requestId: "req-v12-existing",
+    kind: "turn",
+    attempt: 1,
+    provider: "gemini",
+    model: "gemini-4-hydrogen",
+  });
+  db.finishAiRequest(existingReq.id, {
+    status: "succeeded",
+    usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+    latencyMs: 25,
+    finishReason: "stop",
+  });
+  db.failRun(started.id, "req-v12-existing", {
+    code: "ERR_DONE",
+    message: "closed before migration",
+  });
+  db.close();
+
+  const legacy = new DatabaseSync(databasePath);
+  legacy.exec(`
+    CREATE TABLE ai_requests_v13_backup AS SELECT
+      id, session_id, request_id, kind, attempt, provider, model,
+      input_tokens, output_tokens, total_tokens,
+      cached_input_tokens, reasoning_tokens,
+      status, latency_ms, finish_reason, created_at, updated_at
+    FROM ai_requests;
+    DROP TABLE ai_requests;
+    CREATE TABLE ai_requests (
+      id TEXT PRIMARY KEY,
+      session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+      request_id TEXT,
+      kind TEXT NOT NULL CHECK (kind IN ('opening', 'turn', 'choices', 'connection_test', 'world_seed')),
+      attempt INTEGER NOT NULL,
+      provider TEXT NOT NULL CHECK (provider IN ('gemini', 'openrouter', 'custom')),
+      model TEXT NOT NULL,
+      input_tokens INTEGER,
+      output_tokens INTEGER,
+      total_tokens INTEGER,
+      cached_input_tokens INTEGER,
+      reasoning_tokens INTEGER,
+      status TEXT NOT NULL CHECK (status IN ('running', 'succeeded', 'failed', 'unknown')),
+      latency_ms INTEGER,
+      finish_reason TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO ai_requests SELECT * FROM ai_requests_v13_backup;
+    DROP TABLE ai_requests_v13_backup;
+    PRAGMA user_version = 12;
+  `);
+  legacy.close();
+
+  const upgraded = new api.GameDatabase(databasePath);
+  track(upgraded);
+
+  const inspectMigrated = new DatabaseSync(databasePath, { readOnly: true });
+  let migratedRow;
+  try {
+    migratedRow = inspectMigrated
+      .prepare(
+        `SELECT phase, output_mode, schema_error_category, tool_error_category, run_outcome
+         FROM ai_requests WHERE id = ?`,
+      )
+      .get(existingReq.id);
+  } finally {
+    inspectMigrated.close();
+  }
+  assert.equal(migratedRow?.phase, null);
+  assert.equal(migratedRow?.output_mode, null);
+  assert.equal(migratedRow?.schema_error_category, null);
+  assert.equal(migratedRow?.tool_error_category, null);
+  assert.equal(migratedRow?.run_outcome, null);
+
+  upgraded.startRun({
+    sessionId: started.id,
+    requestId: "req-v13-annotated",
+    inputHash: "hash-v13-annotated",
+    expectedRevision: currentSession.revision,
+  });
+  const attempt1 = upgraded.startAiRequest({
+    sessionId: started.id,
+    requestId: "req-v13-annotated",
+    kind: "turn",
+    attempt: 1,
+    provider: "openrouter",
+    model: "openai/gpt-4o-mini",
+  });
+  upgraded.annotateAiRequest(attempt1.id, {
+    phase: "initial",
+    outputMode: "structured",
+    schemaErrorCategory: "response_schema_invalid",
+    toolErrorCategory: "tool_rejected",
+  });
+  upgraded.finishAiRequest(attempt1.id, {
+    status: "succeeded",
+    usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
+    latencyMs: 30,
+    finishReason: "stop",
+  });
+
+  const attempt2 = upgraded.startAiRequest({
+    sessionId: started.id,
+    requestId: "req-v13-annotated",
+    kind: "turn",
+    attempt: 2,
+    provider: "openrouter",
+    model: "openai/gpt-4o-mini",
+  });
+  upgraded.annotateAiRequest(attempt2.id, {
+    phase: "repair",
+    outputMode: "legacy_fallback",
+  });
+  upgraded.finishAiRequest(attempt2.id, {
+    status: "succeeded",
+    usage: { inputTokens: 8, outputTokens: 4, totalTokens: 12 },
+    latencyMs: 18,
+    finishReason: "stop",
+  });
+  upgraded.finishAiRunOutcome(started.id, "req-v13-annotated", "accepted");
+  upgraded.close();
+
+  const reopened = new api.GameDatabase(databasePath);
+  track(reopened);
+  const requestSummary = reopened.getUsageSummary(
+    started.id,
+    "req-v13-annotated",
+  );
+  assert.equal(requestSummary.requests, 2);
+  assert.equal(requestSummary.repairs, 1);
+  assert.deepEqual(requestSummary.outputModes, {
+    structured: 1,
+    legacy_fallback: 1,
+  });
+  assert.deepEqual(requestSummary.schemaErrorCategories, {
+    response_schema_invalid: 1,
+  });
+  assert.deepEqual(requestSummary.toolErrorCategories, {
+    tool_rejected: 1,
+  });
+  assert.equal(requestSummary.runOutcome, "accepted");
+
+  const sessionSummary = reopened.getUsageSummary(started.id);
+  assert.equal(sessionSummary.requests, 3);
+  assert.equal(sessionSummary.repairs, 1);
+  assert.equal(sessionSummary.runOutcome, null);
 });

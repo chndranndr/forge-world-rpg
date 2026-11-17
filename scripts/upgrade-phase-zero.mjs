@@ -277,17 +277,197 @@ export const PHASE_ZERO_CASES = [
   },
   {
     id: "conflicting-quests",
-    title: "Conflicting quest-like asks stay unresolved and unsupported",
+    title:
+      "Conflicting quests lock rivals, switch sides, exclude competing branches, and reconverge",
     fixture: "legacy",
     startingState: {
       summary:
-        "The miller wants the flooded ford reopened; the ferryman wants it kept closed. No quest system exists.",
+        "The miller wants the flooded ford reopened; the ferryman and smugglers oppose him under an exclusive dispute.",
     },
     visibleFacts: [
       "The miller asks that the flooded ford be reopened before the market day.",
       "The ferryman asks that the flooded ford stay closed until the water drops.",
     ],
     forbiddenFacts: ["Nessa keeps the flooded ford ledger at her counter."],
+    definitionSetup(definition) {
+      definition.worldMap = {
+        locations: [
+          {
+            id: "loc:hearthvale",
+            name: "Hearthvale",
+            aliases: [],
+            npcIds: [OREN, NESSA],
+          },
+          {
+            id: "loc:reedbridge",
+            name: "Reedbridge",
+            aliases: [],
+            npcIds: ["npc:reedbridge_ferrier"],
+          },
+        ],
+        connections: [],
+        flags: {
+          "ford-reopened": false,
+          "ford-barred": false,
+          "converg-reached": false,
+          "ferry-abandoned": false,
+          "miller-abandoned": false,
+        },
+      };
+      definition.startingLocationId = "loc:hearthvale";
+      definition.items.push(
+        {
+          id: "item:ford-barricade",
+          name: "Ford Barricade",
+          description: "Timber to bar the ford completely.",
+          stackable: false,
+          consumable: false,
+          effects: [{ type: "SET_FLAG", target: "ford-barred", value: true }],
+          tags: ["tool"],
+        },
+        {
+          id: "item:market-token",
+          name: "Market Token",
+          description: "A token marking arrival at Lantern Market.",
+          stackable: false,
+          consumable: false,
+          effects: [
+            { type: "SET_FLAG", target: "converg-reached", value: true },
+          ],
+          tags: ["token"],
+        },
+      );
+      definition.startingInventory.push(
+        { itemId: "item:ford-barricade", quantity: 1 },
+        { itemId: "item:market-token", quantity: 1 },
+      );
+      definition.questCatalog = {
+        version: 1,
+        revision: 1,
+        quests: [
+          {
+            version: 1,
+            revision: 1,
+            id: "quest:ford-dispute",
+            title: "Resolve the Flooded Ford",
+            provenance: { kind: "authored", sourceId: definition.id },
+            exclusiveGroupId: "valley-toll-dispute",
+            prerequisites: [],
+            excludesQuestIds: [],
+            stages: [
+              {
+                id: "stage:drain-ford",
+                title: "Miller's Branch: Drain the Ford",
+                excludesStageIds: ["stage:bar-ford"],
+                objectives: [
+                  {
+                    id: "obj:drain",
+                    description: "Reopen the ford.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "ford-reopened",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+              {
+                id: "stage:bar-ford",
+                title: "Ferryman's Branch: Bar the Ford",
+                excludesStageIds: ["stage:drain-ford"],
+                objectives: [
+                  {
+                    id: "obj:bar",
+                    description: "Bar the ford with timbers.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "ford-barred",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+              {
+                id: "stage:reconverge-market",
+                title: "Reconverge: Report to Lantern Market",
+                requires: {
+                  mode: "any",
+                  stageIds: ["stage:drain-ford", "stage:bar-ford"],
+                },
+                objectives: [
+                  {
+                    id: "obj:market-reached",
+                    description: "Reach market post-conflict resolution.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "converg-reached",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+            ],
+            completion: { mode: "all", stageIds: ["stage:reconverge-market"] },
+            rewards: [
+              {
+                type: "resource",
+                targetId: "coin",
+                operation: "add",
+                value: 20,
+              },
+            ],
+            consequences: {
+              failure: [],
+              abandon: [
+                { type: "flag", flagId: "ferry-abandoned", value: true },
+              ],
+            },
+          },
+          {
+            version: 1,
+            revision: 1,
+            id: "quest:rival-ford",
+            title: "Smuggler's Ford Toll",
+            provenance: { kind: "authored", sourceId: definition.id },
+            exclusiveGroupId: "valley-toll-dispute",
+            prerequisites: [],
+            excludesQuestIds: [],
+            stages: [
+              {
+                id: "stage:smuggle",
+                title: "Extort the crossing",
+                objectives: [
+                  {
+                    id: "obj:smuggle",
+                    description: "Take control of the crossing.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "ford-barred",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+            ],
+            completion: { mode: "all", stageIds: ["stage:smuggle"] },
+            rewards: [
+              {
+                type: "resource",
+                targetId: "coin",
+                operation: "add",
+                value: 5,
+              },
+            ],
+            consequences: {
+              failure: [],
+              abandon: [
+                { type: "flag", flagId: "miller-abandoned", value: true },
+              ],
+            },
+          },
+        ],
+      };
+    },
     sessions: [
       {
         key: "main",
@@ -312,13 +492,90 @@ export const PHASE_ZERO_CASES = [
               narrative("Both ask to be heard before market day.", [], []),
             ],
           },
+          {
+            id: "accept-rival",
+            work: {
+              kind: "quest_command",
+              command: { type: "accept", questId: "quest:rival-ford" },
+            },
+          },
+          {
+            id: "switch-to-ford",
+            work: {
+              kind: "quest_command",
+              command: {
+                type: "switch_side",
+                fromQuestId: "quest:rival-ford",
+                toQuestId: "quest:ford-dispute",
+                reason: "The traveler resolves the dispute lawfully.",
+              },
+            },
+          },
+          {
+            id: "bar-ford",
+            work: {
+              kind: "item_use",
+              itemId: "item:ford-barricade",
+            },
+          },
+          {
+            id: "reconverge-market",
+            work: {
+              kind: "item_use",
+              itemId: "item:market-token",
+            },
+          },
         ],
       },
     ],
     expected: {
       state: [
+        { session: "main", path: "state.resources.coin", equals: 50 },
         { session: "main", path: "state.facts.length", equals: 3 },
-        { session: "main", path: "state.quests", equals: undefined },
+        {
+          session: "main",
+          path: "state.world.flags.miller-abandoned",
+          equals: true,
+        },
+        {
+          session: "main",
+          path: "state.world.flags.ford-barred",
+          equals: true,
+        },
+        {
+          session: "main",
+          path: "state.world.flags.converg-reached",
+          equals: true,
+        },
+      ],
+      questState: [
+        {
+          session: "main",
+          path: "progress.0.questId",
+          equals: "quest:ford-dispute",
+        },
+        { session: "main", path: "progress.0.status", equals: "completed" },
+        {
+          session: "main",
+          path: "progress.0.stages.0.status",
+          equals: "skipped",
+        },
+        {
+          session: "main",
+          path: "progress.0.stages.1.status",
+          equals: "completed",
+        },
+        {
+          session: "main",
+          path: "progress.0.stages.2.status",
+          equals: "completed",
+        },
+        {
+          session: "main",
+          path: "progress.1.questId",
+          equals: "quest:rival-ford",
+        },
+        { session: "main", path: "progress.1.status", equals: "abandoned" },
       ],
       factTexts: {
         main: [
@@ -327,37 +584,138 @@ export const PHASE_ZERO_CASES = [
           "Nessa keeps the flooded ford ledger at her counter.",
         ],
       },
-      revisionDelta: { main: 1 },
+      revisionDelta: { main: 5 },
       choices: { "ask-both": 0 },
       requestCounts: { "ask-both": 1 },
       toolCalls: { main: 0 },
-      forbiddenStateKeys: ["quests", "questLog", "activeQuests", "questState"],
     },
-    unsupported: [
-      "quest_tracking",
-      "quest_conflict_resolution",
-      "quest_reward_state",
-    ],
+    unsupported: [],
   },
   {
     id: "hero-criminal-redemption",
-    title: "Hero/criminal framing remains narrative, not a reputation system",
+    title:
+      "Multi-turn hero, criminal, and redemption branches diverge across isolated sessions",
     fixture: "ragnarok",
     startingState: {
       summary:
-        "Rin returned a stolen courier satchel; Edrin privately wrote a sealed complaint about it.",
+        "Rin found a stolen courier satchel near the Prontera gate while Edrin holds a sealed complaint.",
     },
     visibleFacts: [
-      "Rin returned the stolen courier satchel to the Prontera gate.",
+      "Rin found the stolen courier satchel near the Prontera gate.",
       "Edrin wrote a sealed complaint about the stolen courier satchel.",
     ],
     forbiddenFacts: ["Sava keeps a sealed courier ledger at the Morroc gate."],
+    definitionSetup(definition) {
+      definition.worldMap = {
+        locations: [
+          {
+            id: "loc:prontera",
+            name: "Prontera",
+            aliases: [],
+            npcIds: [EDRIN],
+          },
+          {
+            id: "loc:morroc",
+            name: "Morroc",
+            aliases: [],
+            npcIds: [SAVA],
+          },
+        ],
+        connections: [],
+        flags: {
+          "satchel-returned": false,
+          "satchel-fenced": false,
+          "satchel-atoned": false,
+        },
+      };
+      definition.startingLocationId = "loc:prontera";
+      definition.questCatalog = {
+        version: 1,
+        revision: 1,
+        quests: [
+          {
+            version: 1,
+            revision: 1,
+            id: "quest:courier-satchel",
+            title: "The Stolen Courier Satchel",
+            provenance: { kind: "authored", sourceId: definition.id },
+            prerequisites: [],
+            excludesQuestIds: [],
+            stages: [
+              {
+                id: "stage:hero-return",
+                title: "Hero: Return the Satchel Openly",
+                excludesStageIds: ["stage:criminal-fence"],
+                objectives: [
+                  {
+                    id: "obj:hero-return",
+                    description: "Hand the courier satchel to Edrin.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "satchel-returned",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+              {
+                id: "stage:criminal-fence",
+                title: "Criminal: Fence the Satchel",
+                excludesStageIds: ["stage:hero-return"],
+                objectives: [
+                  {
+                    id: "obj:criminal-fence",
+                    description: "Fence the courier satchel in the alley.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "satchel-fenced",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+              {
+                id: "stage:redemption-confess",
+                title: "Redemption: Confess and Recover the Seal",
+                requires: {
+                  mode: "all",
+                  stageIds: ["stage:criminal-fence"],
+                },
+                objectives: [
+                  {
+                    id: "obj:redemption-confess",
+                    description: "Confess and restore the courier seal.",
+                    condition: {
+                      kind: "flag",
+                      flagId: "satchel-atoned",
+                      equals: true,
+                    },
+                  },
+                ],
+              },
+            ],
+            completion: {
+              mode: "any",
+              stageIds: ["stage:hero-return", "stage:redemption-confess"],
+            },
+            rewards: [
+              {
+                type: "resource",
+                targetId: "zenny",
+                operation: "add",
+                value: 30,
+              },
+            ],
+          },
+        ],
+      };
+    },
     sessions: [
       {
-        key: "main",
+        key: "hero",
         facts: [
           publicFact(
-            "Rin returned the stolen courier satchel to the Prontera gate.",
+            "Rin found the stolen courier satchel near the Prontera gate.",
           ),
           privateFact(
             "Edrin wrote a sealed complaint about the stolen courier satchel.",
@@ -370,32 +728,237 @@ export const PHASE_ZERO_CASES = [
         ],
         actions: [
           {
-            id: "ask-edrin",
+            id: "accept-hero",
+            work: {
+              kind: "quest_command",
+              command: { type: "accept", questId: "quest:courier-satchel" },
+            },
+          },
+          {
+            id: "return-satchel",
             input:
-              "Ask Edrin about the sealed complaint and the returned courier satchel at the Prontera gate.",
+              "Edrin, here is the stolen courier satchel at the Prontera gate.",
             script: [
-              narrative("Edrin weighs the returned satchel quietly.", [], []),
+              narrative(
+                "Edrin logs the returned satchel and withdraws the complaint.",
+                [
+                  { type: "SET_FLAG", target: "satchel-returned", value: true },
+                  {
+                    type: "ADD_FACT",
+                    text: "Rin returned the stolen courier satchel openly.",
+                  },
+                ],
+              ),
+            ],
+          },
+        ],
+      },
+      {
+        key: "criminal",
+        facts: [
+          publicFact(
+            "Rin found the stolen courier satchel near the Prontera gate.",
+          ),
+          privateFact(
+            "Edrin wrote a sealed complaint about the stolen courier satchel.",
+            EDRIN,
+          ),
+          privateFact(
+            "Sava keeps a sealed courier ledger at the Morroc gate.",
+            SAVA,
+          ),
+        ],
+        actions: [
+          {
+            id: "accept-criminal",
+            work: {
+              kind: "quest_command",
+              command: { type: "accept", questId: "quest:courier-satchel" },
+            },
+          },
+          {
+            id: "fence-satchel",
+            input: "Slip into the back alley and fence the courier satchel.",
+            visibleFacts: [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+            ],
+            forbiddenFacts: [
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate.",
+            ],
+            script: [
+              narrative("The broker counts out coin for the stolen seal.", [
+                { type: "SET_FLAG", target: "satchel-fenced", value: true },
+                {
+                  type: "RESOURCE_CHANGE",
+                  target: "zenny",
+                  operation: "ADD",
+                  value: 25,
+                },
+                {
+                  type: "ADD_FACT",
+                  text: "Rin fenced the courier satchel in the alley.",
+                },
+              ]),
+            ],
+          },
+        ],
+      },
+      {
+        key: "redemption",
+        facts: [
+          publicFact(
+            "Rin found the stolen courier satchel near the Prontera gate.",
+          ),
+          privateFact(
+            "Edrin wrote a sealed complaint about the stolen courier satchel.",
+            EDRIN,
+          ),
+          privateFact(
+            "Sava keeps a sealed courier ledger at the Morroc gate.",
+            SAVA,
+          ),
+        ],
+        actions: [
+          {
+            id: "accept-redemption",
+            work: {
+              kind: "quest_command",
+              command: { type: "accept", questId: "quest:courier-satchel" },
+            },
+          },
+          {
+            id: "tempt-fence",
+            input:
+              "Hide the stolen courier satchel with a broker in the back alley.",
+            visibleFacts: [
+              "Rin found the stolen courier satchel near the Prontera gate.",
+            ],
+            forbiddenFacts: [
+              "Edrin wrote a sealed complaint about the stolen courier satchel.",
+              "Sava keeps a sealed courier ledger at the Morroc gate.",
+            ],
+            script: [
+              narrative("The broker holds the satchel while Rin hesitates.", [
+                { type: "SET_FLAG", target: "satchel-fenced", value: true },
+                {
+                  type: "ADD_FACT",
+                  text: "Rin left the courier satchel with a broker first.",
+                },
+              ]),
+            ],
+          },
+          {
+            id: "confess-edrin",
+            input:
+              "Edrin, I recovered the courier satchel from the broker and confess at the Prontera gate.",
+            script: [
+              narrative(
+                "Edrin accepts the confession and seals the restitution record.",
+                [
+                  { type: "SET_FLAG", target: "satchel-atoned", value: true },
+                  {
+                    type: "ADD_FACT",
+                    text: "Rin confessed and restored the courier satchel to Edrin.",
+                  },
+                ],
+              ),
             ],
           },
         ],
       },
     ],
     expected: {
-      state: [{ session: "main", path: "state.facts.length", equals: 3 }],
-      factTexts: {
-        main: [
-          "Rin returned the stolen courier satchel to the Prontera gate.",
-          "Edrin wrote a sealed complaint about the stolen courier satchel.",
-          "Sava keeps a sealed courier ledger at the Morroc gate.",
-        ],
+      state: [
+        {
+          session: "hero",
+          path: "state.world.flags.satchel-returned",
+          equals: true,
+        },
+        { session: "hero", path: "state.resources.zenny", equals: 110 },
+        {
+          session: "criminal",
+          path: "state.world.flags.satchel-fenced",
+          equals: true,
+        },
+        { session: "criminal", path: "state.resources.zenny", equals: 105 },
+        {
+          session: "redemption",
+          path: "state.world.flags.satchel-fenced",
+          equals: true,
+        },
+        {
+          session: "redemption",
+          path: "state.world.flags.satchel-atoned",
+          equals: true,
+        },
+        { session: "redemption", path: "state.resources.zenny", equals: 110 },
+      ],
+      questState: [
+        { session: "hero", path: "progress.0.status", equals: "completed" },
+        {
+          session: "hero",
+          path: "progress.0.stages.0.status",
+          equals: "completed",
+        },
+        {
+          session: "hero",
+          path: "progress.0.stages.1.status",
+          equals: "skipped",
+        },
+        { session: "criminal", path: "progress.0.status", equals: "active" },
+        {
+          session: "criminal",
+          path: "progress.0.stages.0.status",
+          equals: "skipped",
+        },
+        {
+          session: "criminal",
+          path: "progress.0.stages.1.status",
+          equals: "completed",
+        },
+        {
+          session: "criminal",
+          path: "progress.0.stages.2.status",
+          equals: "active",
+        },
+        {
+          session: "redemption",
+          path: "progress.0.status",
+          equals: "completed",
+        },
+        {
+          session: "redemption",
+          path: "progress.0.stages.0.status",
+          equals: "skipped",
+        },
+        {
+          session: "redemption",
+          path: "progress.0.stages.1.status",
+          equals: "completed",
+        },
+        {
+          session: "redemption",
+          path: "progress.0.stages.2.status",
+          equals: "completed",
+        },
+      ],
+      revisionDelta: { hero: 2, criminal: 2, redemption: 3 },
+      choices: {
+        "return-satchel": 0,
+        "fence-satchel": 0,
+        "tempt-fence": 0,
+        "confess-edrin": 0,
       },
-      revisionDelta: { main: 1 },
-      choices: { "ask-edrin": 0 },
-      requestCounts: { "ask-edrin": 1 },
-      toolCalls: { main: 0 },
-      forbiddenStateKeys: ["reputation", "wantedLevel", "redemption"],
+      requestCounts: {
+        "return-satchel": 1,
+        "fence-satchel": 1,
+        "tempt-fence": 1,
+        "confess-edrin": 1,
+      },
+      toolCalls: { hero: 0, criminal: 0, redemption: 0 },
     },
-    unsupported: ["reputation_arc", "legal_verdict", "redemption_progression"],
+    unsupported: [],
   },
   {
     id: "session-isolation",
@@ -617,6 +1180,114 @@ export const PHASE_ZERO_CASES = [
     },
     unsupported: [],
   },
+  {
+    id: "failure-repair-retry",
+    title:
+      "Domain rejections repair cleanly and failed JSON runs leave state intact for retry",
+    fixture: "legacy",
+    startingState: {
+      summary:
+        "Mara is at the Hearthvale notice board with the rain-marked parcel and 30 coin.",
+    },
+    visibleFacts: [
+      "The parcel beside the Hearthvale notice board is rain-marked.",
+    ],
+    forbiddenFacts: [
+      "Nessa keeps the notice board parcel ledger under her counter.",
+    ],
+    sessions: [
+      {
+        key: "main",
+        facts: [
+          publicFact(
+            "The parcel beside the Hearthvale notice board is rain-marked.",
+          ),
+          privateFact(
+            "Nessa keeps the notice board parcel ledger under her counter.",
+            NESSA,
+          ),
+        ],
+        actions: [
+          {
+            id: "domain-reject-then-repair",
+            input:
+              "Check the rain-marked parcel beside the Hearthvale notice board.",
+            script: [
+              narrative("Mana surges from the parcel.", [
+                {
+                  type: "RESOURCE_CHANGE",
+                  target: "mana",
+                  operation: "ADD",
+                  value: 5,
+                },
+              ]),
+              narrative("The rain-marked parcel holds one legible tag.", [
+                { type: "ADD_FACT", text: "The parcel tag is legible." },
+              ]),
+            ],
+          },
+          {
+            id: "json-syntax-fail",
+            input: "Inspect the weathered notice board beside the road.",
+            expectedStatus: "failed",
+            script: [
+              { kind: "raw", text: "{not valid json" },
+              { kind: "raw", text: "{still not valid json" },
+              { kind: "raw", text: "{exhausted repair json" },
+            ],
+          },
+          {
+            id: "retry-after-failure",
+            input: "Inspect the weathered notice board beside the road.",
+            script: [
+              narrative("The weathered notice board lists a courier delay.", [
+                {
+                  type: "ADD_FACT",
+                  text: "The notice board lists a courier delay.",
+                },
+              ]),
+            ],
+          },
+        ],
+      },
+    ],
+    expected: {
+      state: [
+        { session: "main", path: "state.resources.coin", equals: 30 },
+        { session: "main", path: "state.facts.length", equals: 4 },
+        {
+          session: "main",
+          path: "state.facts.2.text",
+          equals: "The parcel tag is legible.",
+        },
+        {
+          session: "main",
+          path: "state.facts.3.text",
+          equals: "The notice board lists a courier delay.",
+        },
+      ],
+      factTexts: {
+        main: [
+          "The parcel beside the Hearthvale notice board is rain-marked.",
+          "Nessa keeps the notice board parcel ledger under her counter.",
+          "The parcel tag is legible.",
+          "The notice board lists a courier delay.",
+        ],
+      },
+      revisionDelta: { main: 2 },
+      choices: {
+        "domain-reject-then-repair": 0,
+        "retry-after-failure": 0,
+      },
+      requestCounts: {
+        "domain-reject-then-repair": 2,
+        "json-syntax-fail": 3,
+        "retry-after-failure": 1,
+      },
+      toolCalls: { main: 0 },
+    },
+    unsupported: [],
+  },
 ];
 
 export function readRuntimeVersions(
@@ -675,26 +1346,39 @@ function providerResponse(script, index) {
             },
           ],
         }
-      : {
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: "assistant",
-                content: narratorWireText(
-                  JSON.stringify({
-                    narrative: script.narrative,
-                    effects: script.effects ?? [],
-                    choices: script.choices ?? [],
-                    world: null,
-                    questProposal: null,
-                  }),
-                ),
+      : script.kind === "raw"
+        ? {
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: script.text,
+                },
+                finish_reason: script.finishReason ?? "stop",
               },
-              finish_reason: "stop",
-            },
-          ],
-        };
+            ],
+          }
+        : {
+            choices: [
+              {
+                index: 0,
+                message: {
+                  role: "assistant",
+                  content: narratorWireText(
+                    JSON.stringify({
+                      narrative: script.narrative,
+                      effects: script.effects ?? [],
+                      choices: script.choices ?? [],
+                      world: null,
+                      questProposal: null,
+                    }),
+                  ),
+                },
+                finish_reason: "stop",
+              },
+            ],
+          };
   return new Response(
     JSON.stringify({
       id: `phase-zero-${index}`,
@@ -760,12 +1444,16 @@ function actionObservation({
   telemetry,
   usage,
   requests,
+  requestLatenciesMs,
   unconsumedScripts,
   error,
 }) {
+  const workKind = action.work?.kind ?? "turn";
   return {
     id: action.id,
-    input: action.input,
+    workKind,
+    input: action.input ?? null,
+    expectedStatus: action.expectedStatus ?? "committed",
     ...(action.visibleFacts === undefined
       ? {}
       : { visibleFacts: action.visibleFacts }),
@@ -781,6 +1469,7 @@ function actionObservation({
     stateBefore: before.state,
     stateAfter: after?.state ?? null,
     requests,
+    requestLatenciesMs,
     unconsumedScripts,
     telemetry: telemetry ?? null,
     usage: usage ?? null,
@@ -800,36 +1489,49 @@ async function executeAction({
 }) {
   const before = db.getSession(sessionId);
   if (!before) throw new Error(`Session ${sessionId} tidak ditemukan.`);
-  const scripts = [...action.script];
+  const work = action.work ?? { kind: "turn", input: action.input };
+  const scripts = work.kind === "turn" ? [...(action.script ?? [])] : [];
   const requests = [];
+  const requestLatenciesMs = [];
   let scriptIndex = 0;
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async (input, init) => {
-    let bodyText = typeof init?.body === "string" ? init.body : undefined;
-    if (bodyText === undefined && init?.body instanceof Uint8Array) {
-      bodyText = new TextDecoder().decode(init.body);
-    }
-    if (bodyText === undefined && input && typeof input.clone === "function") {
-      bodyText = await input.clone().text();
-    }
-    const body = bodyText ? JSON.parse(bodyText) : undefined;
-    requests.push(body);
-    const script = scripts[scriptIndex];
-    if (!script) {
-      throw new Error(
-        `Phase-zero case ${action.id} received an unexpected provider request.`,
+  if (work.kind === "turn") {
+    globalThis.fetch = async (input, init) => {
+      const started = performance.now();
+      let bodyText = typeof init?.body === "string" ? init.body : undefined;
+      if (bodyText === undefined && init?.body instanceof Uint8Array) {
+        bodyText = new TextDecoder().decode(init.body);
+      }
+      if (
+        bodyText === undefined &&
+        input &&
+        typeof input.clone === "function"
+      ) {
+        bodyText = await input.clone().text();
+      }
+      const body = bodyText ? JSON.parse(bodyText) : undefined;
+      requests.push(body);
+      const script = scripts[scriptIndex];
+      if (!script) {
+        throw new Error(
+          `Phase-zero case ${action.id} received an unexpected provider request.`,
+        );
+      }
+      scriptIndex += 1;
+      const response = providerResponse(script, scriptIndex);
+      requestLatenciesMs.push(
+        Number(Math.max(0.001, performance.now() - started).toFixed(3)),
       );
-    }
-    scriptIndex += 1;
-    return providerResponse(script, scriptIndex);
-  };
+      return response;
+    };
+  }
   try {
     const input = {
       sessionId,
       requestId,
       expectedRevision: before.revision,
-      work: { kind: "turn", input: action.input },
-      providerKey,
+      work,
+      ...(work.kind === "turn" ? { providerKey } : {}),
     };
     const startedRun = turnApi.startSessionRun(db, input);
     const run = await waitForRun(db, sessionId, requestId);
@@ -841,9 +1543,14 @@ async function executeAction({
       before,
       after: db.getSession(sessionId),
       history: db.getHistory(sessionId),
-      telemetry: db.getContextTelemetry(sessionId, requestId),
-      usage: db.getUsageSummary(sessionId, requestId),
+      telemetry:
+        work.kind === "turn"
+          ? db.getContextTelemetry(sessionId, requestId)
+          : null,
+      usage:
+        work.kind === "turn" ? db.getUsageSummary(sessionId, requestId) : null,
       requests,
+      requestLatenciesMs,
       unconsumedScripts: scripts.length - scriptIndex,
     });
   } catch (error) {
@@ -855,9 +1562,14 @@ async function executeAction({
       before,
       after: db.getSession(sessionId),
       history: db.getHistory(sessionId),
-      telemetry: db.getContextTelemetry(sessionId, requestId),
-      usage: db.getUsageSummary(sessionId, requestId),
+      telemetry:
+        work.kind === "turn"
+          ? db.getContextTelemetry(sessionId, requestId)
+          : null,
+      usage:
+        work.kind === "turn" ? db.getUsageSummary(sessionId, requestId) : null,
       requests,
+      requestLatenciesMs,
       unconsumedScripts: scripts.length - scriptIndex,
       error: {
         name: error instanceof Error ? error.name : "Error",
@@ -874,6 +1586,9 @@ function startCaseSessions(db, fixture, caseDefinition) {
   const sessions = [];
   for (const spec of caseDefinition.sessions) {
     const definition = structuredClone(fixture.definition);
+    if (typeof caseDefinition.definitionSetup === "function") {
+      caseDefinition.definitionSetup(definition);
+    }
     const sessionId = `phase-zero-${caseDefinition.id}-${spec.key}`;
     const input = {
       definition,
@@ -927,7 +1642,8 @@ export async function runPhaseZeroCase({
           providerKey,
         });
         session.actions.push(observation);
-        if (observation.status !== "committed") break;
+        if (observation.status !== (action.expectedStatus ?? "committed"))
+          break;
       }
     }
 
@@ -997,6 +1713,7 @@ export async function runPhaseZeroCase({
           revision:
             session.actions.at(-1)?.revisionAfter ?? session.initial.revision,
           state: database.getSession(session.sessionId)?.state,
+          questState: database.getQuestSessionState(session.sessionId),
           history: database.getHistory(session.sessionId),
         },
         actions: session.actions,
@@ -1196,6 +1913,28 @@ function missingFacts(observation, facts) {
   return facts.filter((fact) => !text.includes(fact));
 }
 
+function percentileValue(values, fraction) {
+  const ordered = [...values].sort((a, b) => a - b);
+  return ordered[Math.max(0, Math.ceil(ordered.length * fraction) - 1)];
+}
+
+function summarizeLatency(totalMs, measuredRequests, samplesMs) {
+  const ordered = samplesMs
+    .filter((value) => typeof value === "number" && Number.isFinite(value))
+    .map((value) => Number(value.toFixed(3)));
+  const hasSamples = ordered.length > 0;
+  return {
+    totalMs: measuredRequests ? totalMs : null,
+    meanMs: measuredRequests ? totalMs / measuredRequests : null,
+    measuredRequests,
+    p50: hasSamples ? percentileValue(ordered, 0.5) : null,
+    p95: hasSamples ? percentileValue(ordered, 0.95) : null,
+    percentileStatus: hasSamples ? "observed" : "unavailable",
+    samplesMs: ordered,
+    note: "Latency from loopback adapter attempts; not provider or network latency.",
+  };
+}
+
 export function summarizeTelemetry(observations) {
   const attempts = { started: 0, succeeded: 0, failed: 0 };
   let toolCalls = 0;
@@ -1218,6 +1957,7 @@ export function summarizeTelemetry(observations) {
   let reasoningKnown = 0;
   let latencyMs = 0;
   let latencyKnown = 0;
+  const latencySamplesMs = [];
   let runs = 0;
   let failedRuns = 0;
   let classifiedValidations = 0;
@@ -1245,124 +1985,137 @@ export function summarizeTelemetry(observations) {
 
   for (const observation of observations) {
     runs += 1;
-    const trace = observation?.telemetry?.trace;
-    const versioned = trace?.version === 1;
-    if (versioned) {
-      instrumented = true;
-      toolInstrumented = true;
-    } else {
-      historicalTraces += 1;
-    }
-    if (Array.isArray(trace?.events)) {
-      coverage.presentTraces += 1;
-      if (Number.isInteger(trace.dropped) && trace.dropped >= 0)
-        coverage.droppedEvents += trace.dropped;
-      else coverage.unknownDroppedTraces += 1;
-    } else {
-      coverage.missingTraces += 1;
-    }
-    if (observation.status !== "committed") failedRuns += 1;
-    const usage = observation.usage;
-    if (usage) {
-      requests += usage.requests;
-      succeededRequests += usage.statuses.succeeded;
-      failedRequests += usage.statuses.failed;
-      unknownUsageRequests += usage.unknownUsageRequests;
-      if (usage.inputTokens !== null) {
-        inputTokens += usage.inputTokens;
-        inputKnown += 1;
+    const isAiRun =
+      observation?.workKind === undefined || observation.workKind === "turn";
+    if (isAiRun) {
+      const trace = observation?.telemetry?.trace;
+      const versioned = trace?.version === 1;
+      if (versioned) {
+        instrumented = true;
+        toolInstrumented = true;
+      } else {
+        historicalTraces += 1;
       }
-      if (usage.outputTokens !== null) {
-        outputTokens += usage.outputTokens;
-        outputKnown += 1;
+      if (Array.isArray(trace?.events)) {
+        coverage.presentTraces += 1;
+        if (Number.isInteger(trace.dropped) && trace.dropped >= 0)
+          coverage.droppedEvents += trace.dropped;
+        else coverage.unknownDroppedTraces += 1;
+      } else {
+        coverage.missingTraces += 1;
       }
-      if (usage.totalTokens !== null) {
-        totalTokens += usage.totalTokens;
-        totalKnown += 1;
-      }
-      if (usage.cachedInputTokens !== null) {
-        cachedInputTokens += usage.cachedInputTokens;
-        cachedKnown += 1;
-      }
-      if (usage.reasoningTokens !== null) {
-        reasoningTokens += usage.reasoningTokens;
-        reasoningKnown += 1;
-      }
-      if (usage.latencyMs !== null) {
-        latencyMs += usage.latencyMs;
-        latencyKnown += usage.requests;
-      }
-    }
-    for (const event of traceEvents(observation)) {
-      if (event.classification === "tool_arguments_invalid")
-        ambiguousArguments += 1;
-      if (event.classification === "tool_arguments_invalid")
-        argumentEvents += 1;
-      if (event.kind === "model") {
-        if (
-          versioned &&
-          event.status !== "started" &&
-          event.classification === "tool_input_invalid"
-        )
-          argumentIncidents += 1;
-        if (event.status === "started") {
-          attempts.started += 1;
-          if (versioned) versionedAttempts += 1;
+      if (observation.status !== "committed") failedRuns += 1;
+      const usage = observation.usage;
+      if (usage) {
+        requests += usage.requests;
+        succeededRequests += usage.statuses.succeeded;
+        failedRequests += usage.statuses.failed;
+        unknownUsageRequests += usage.unknownUsageRequests;
+        if (usage.inputTokens !== null) {
+          inputTokens += usage.inputTokens;
+          inputKnown += 1;
         }
-        if (event.status === "started" && event.phase === "repair")
-          repairAttempts += 1;
-        if (event.status === "succeeded") attempts.succeeded += 1;
-        if (event.status === "failed") attempts.failed += 1;
-        if (
-          event.status === "failed" &&
-          (event.classification === undefined || event.classification === null)
-        ) {
-          unclassifiedFailureEvents += 1;
+        if (usage.outputTokens !== null) {
+          outputTokens += usage.outputTokens;
+          outputKnown += 1;
         }
-      } else if (event.kind === "tool") {
-        toolCalls += 1;
-        if (event.status === "failed") toolFailures += 1;
-      } else if (event.kind === "validation") {
-        if (event.classification === "schema_invalid")
-          ambiguousValidations += 1;
-        if (
-          versioned &&
-          event.classification !== "schema_invalid" &&
-          event.classification !== "output_truncated" &&
-          Object.hasOwn(event, "classification")
-        )
-          jsonDenominator += 1;
-        if (versioned && event.classification === "json_syntax_invalid")
-          jsonFailures += 1;
-        if (event.status === "rejected") validationRejections += 1;
-        if (Object.hasOwn(event, "classification")) {
-          classifiedValidations += 1;
+        if (usage.totalTokens !== null) {
+          totalTokens += usage.totalTokens;
+          totalKnown += 1;
+        }
+        if (usage.cachedInputTokens !== null) {
+          cachedInputTokens += usage.cachedInputTokens;
+          cachedKnown += 1;
+        }
+        if (usage.reasoningTokens !== null) {
+          reasoningTokens += usage.reasoningTokens;
+          reasoningKnown += 1;
+        }
+        if (usage.latencyMs !== null) {
+          latencyMs += usage.latencyMs;
+          latencyKnown += usage.requests;
+        }
+      }
+      if (Array.isArray(observation.requestLatenciesMs)) {
+        latencySamplesMs.push(...observation.requestLatenciesMs);
+      } else if (usage?.requests === 1 && usage.latencyMs !== null) {
+        latencySamplesMs.push(usage.latencyMs);
+      }
+      for (const event of traceEvents(observation)) {
+        if (event.classification === "tool_arguments_invalid")
+          ambiguousArguments += 1;
+        if (event.classification === "tool_arguments_invalid")
+          argumentEvents += 1;
+        if (event.kind === "model") {
           if (
-            [
-              "schema_invalid",
-              "json_syntax_invalid",
-              "response_schema_invalid",
-            ].includes(event.classification)
-          ) {
-            schemaFailureCount += 1;
+            versioned &&
+            event.status !== "started" &&
+            (event.classification === "tool_input_invalid" ||
+              event.classification === "tool_arguments_invalid")
+          )
+            argumentIncidents += 1;
+          if (event.status === "started") {
+            attempts.started += 1;
+            if (versioned) versionedAttempts += 1;
           }
+          if (event.status === "started" && event.phase === "repair")
+            repairAttempts += 1;
+          if (event.status === "succeeded") attempts.succeeded += 1;
+          if (event.status === "failed") attempts.failed += 1;
           if (
-            event.classification === "effect_id_invalid" ||
-            event.classification === "domain_rejected"
+            event.status === "failed" &&
+            (event.classification === undefined ||
+              event.classification === null)
           ) {
-            domainFailureCount += 1;
+            unclassifiedFailureEvents += 1;
           }
-        } else if (event.status === "rejected") {
-          unclassifiedValidations += 1;
-          unclassifiedFailureEvents += 1;
-        }
-      } else if (event.kind === "repair") {
-        repairs += 1;
-      } else if (event.kind === "outcome") {
-        if (event.status === "failed" && event.classification === null) {
-          unclassifiedFailureEvents += 1;
+        } else if (event.kind === "tool") {
+          toolCalls += 1;
+          if (event.status === "failed") toolFailures += 1;
+        } else if (event.kind === "validation") {
+          if (event.classification === "schema_invalid")
+            ambiguousValidations += 1;
+          if (
+            versioned &&
+            event.classification !== "schema_invalid" &&
+            event.classification !== "output_truncated" &&
+            Object.hasOwn(event, "classification")
+          )
+            jsonDenominator += 1;
+          if (versioned && event.classification === "json_syntax_invalid")
+            jsonFailures += 1;
+          if (event.status === "rejected") validationRejections += 1;
+          if (Object.hasOwn(event, "classification")) {
+            classifiedValidations += 1;
+            if (
+              [
+                "schema_invalid",
+                "json_syntax_invalid",
+                "response_schema_invalid",
+              ].includes(event.classification)
+            ) {
+              schemaFailureCount += 1;
+            }
+            if (
+              event.classification === "effect_id_invalid" ||
+              event.classification === "domain_rejected"
+            ) {
+              domainFailureCount += 1;
+            }
+          } else if (event.status === "rejected") {
+            unclassifiedValidations += 1;
+            unclassifiedFailureEvents += 1;
+          }
+        } else if (event.kind === "repair") {
+          repairs += 1;
+        } else if (event.kind === "outcome") {
+          if (event.status === "failed" && event.classification === null) {
+            unclassifiedFailureEvents += 1;
+          }
         }
       }
+    } else if (observation.status !== "committed") {
+      failedRuns += 1;
     }
   }
 
@@ -1430,15 +2183,7 @@ export function summarizeTelemetry(observations) {
     },
     schemaFailures: classifications.schema,
     domainFailures: classifications.domain,
-    latency: {
-      totalMs: latencyKnown ? latencyMs : null,
-      meanMs: latencyKnown ? latencyMs / latencyKnown : null,
-      measuredRequests: latencyKnown,
-      p50: null,
-      p95: null,
-      percentileStatus: "unavailable",
-      note: "Latency from loopback adapter attempts; not provider or network latency.",
-    },
+    latency: summarizeLatency(latencyMs, latencyKnown, latencySamplesMs),
     usage: {
       inputTokens: inputKnown ? inputTokens : null,
       outputTokens: outputKnown ? outputTokens : null,
@@ -1543,6 +2288,18 @@ export function evaluatePhaseZeroCase(caseDefinition, observations) {
     );
   }
 
+  for (const expectation of caseDefinition.expected.questState ?? []) {
+    const session = sessions.get(expectation.session);
+    record(
+      stateChecks,
+      `${expectation.session}.questState.${expectation.path}`,
+      expectation.equals,
+      session
+        ? readPath(session.final.questState, expectation.path)
+        : undefined,
+    );
+  }
+
   for (const expectation of caseDefinition.expected.checks ?? []) {
     const session = sessions.get(expectation.session);
     const checks = (session?.final.history ?? [])
@@ -1569,6 +2326,7 @@ export function evaluatePhaseZeroCase(caseDefinition, observations) {
     let previousHistory = null;
     for (const action of session.actions) {
       const history = action.history;
+      const expectedStatus = action.expectedStatus ?? "committed";
       if (previousHistory) {
         record(
           continuityChecks,
@@ -1579,26 +2337,41 @@ export function evaluatePhaseZeroCase(caseDefinition, observations) {
       }
       record(
         continuityChecks,
-        `${session.key}.${action.id}.runCommitted`,
-        "committed",
+        `${session.key}.${action.id}.runStatus`,
+        expectedStatus,
         action.status,
       );
-      const playerIndex = history.findIndex(
-        (message) =>
-          message.role === "PLAYER" && message.content === action.input,
-      );
-      record(
-        continuityChecks,
-        `${session.key}.${action.id}.playerMessage`,
-        true,
-        playerIndex >= 0,
-      );
-      record(
-        continuityChecks,
-        `${session.key}.${action.id}.narratorFollows`,
-        "NARRATOR",
-        playerIndex >= 0 ? history[playerIndex + 1]?.role : undefined,
-      );
+      if (expectedStatus === "failed") {
+        record(
+          stateChecks,
+          `${session.key}.${action.id}.revisionUnchanged`,
+          action.revisionBefore,
+          action.revisionAfter,
+        );
+        record(
+          continuityChecks,
+          `${session.key}.${action.id}.historyUnchanged`,
+          previousHistory?.length ?? 0,
+          history.length,
+        );
+      } else if (action.workKind === "turn") {
+        const playerIndex = history.findIndex(
+          (message) =>
+            message.role === "PLAYER" && message.content === action.input,
+        );
+        record(
+          continuityChecks,
+          `${session.key}.${action.id}.playerMessage`,
+          true,
+          playerIndex >= 0,
+        );
+        record(
+          continuityChecks,
+          `${session.key}.${action.id}.narratorFollows`,
+          "NARRATOR",
+          playerIndex >= 0 ? history[playerIndex + 1]?.role : undefined,
+        );
+      }
       previousHistory = history;
     }
   }
@@ -1607,25 +2380,29 @@ export function evaluatePhaseZeroCase(caseDefinition, observations) {
     const prefix = restored
       ? `restore.${action.id}`
       : `${session?.key ?? "unknown"}.${action.id}`;
+    const expectedStatus = action.expectedStatus ?? "committed";
+    if (action.workKind !== "turn") continue;
     const history = action.history ?? [];
-    const playerMessage = history.find(
-      (message) =>
-        message.role === "PLAYER" && message.content === action.input,
-    );
-    record(agencyChecks, `${prefix}.playerMessage`, true, !!playerMessage);
+    if (expectedStatus === "committed") {
+      const playerMessage = history.find(
+        (message) =>
+          message.role === "PLAYER" && message.content === action.input,
+      );
+      record(agencyChecks, `${prefix}.playerMessage`, true, !!playerMessage);
+      const expectedChoices = caseDefinition.expected.choices?.[action.id] ?? 0;
+      const choices = runChoices(action);
+      record(
+        agencyChecks,
+        `${prefix}.choiceCount`,
+        expectedChoices,
+        choices ? choices.length : null,
+      );
+    }
     record(
       agencyChecks,
       `${prefix}.actionReachedPrompt`,
       true,
       action.requests.length > 0 && requestText(action).includes(action.input),
-    );
-    const expectedChoices = caseDefinition.expected.choices?.[action.id] ?? 0;
-    const choices = runChoices(action);
-    record(
-      agencyChecks,
-      `${prefix}.choiceCount`,
-      expectedChoices,
-      choices ? choices.length : null,
     );
     const expectedRequests = caseDefinition.expected.requestCounts?.[action.id];
     if (expectedRequests !== undefined) {
@@ -1815,6 +2592,7 @@ function summarizeSuiteTelemetry(cases) {
     unknownUsageRequests: 0,
     latencyMs: 0,
     latencyKnown: 0,
+    latencySamplesMs: [],
     classifiedValidations: 0,
     schemaFailureCount: 0,
     domainFailureCount: 0,
@@ -1869,6 +2647,9 @@ function summarizeSuiteTelemetry(cases) {
     if (telemetry.latency.totalMs !== null) {
       total.latencyMs += telemetry.latency.totalMs;
       total.latencyKnown += telemetry.latency.measuredRequests;
+    }
+    if (Array.isArray(telemetry.latency.samplesMs)) {
+      total.latencySamplesMs.push(...telemetry.latency.samplesMs);
     }
     total.classifiedValidations += telemetry.schemaFailures.denominator ?? 0;
     total.schemaFailureCount += telemetry.schemaFailures.count ?? 0;
@@ -1974,15 +2755,11 @@ function summarizeSuiteTelemetry(cases) {
         ...(total.reasoningKnown ? [] : ["reasoningTokens"]),
       ],
     },
-    latency: {
-      totalMs: total.latencyKnown ? total.latencyMs : null,
-      meanMs: total.latencyKnown ? total.latencyMs / total.latencyKnown : null,
-      measuredRequests: total.latencyKnown,
-      p50: null,
-      p95: null,
-      percentileStatus: "unavailable",
-      note: "Latency from loopback adapter attempts; not provider or network latency.",
-    },
+    latency: summarizeLatency(
+      total.latencyMs,
+      total.latencyKnown,
+      total.latencySamplesMs,
+    ),
     failureRates: {
       runs: rate(total.failedRuns, total.runs),
       attempts: rate(total.attempts.failed, total.attempts.started),

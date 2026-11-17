@@ -14,6 +14,19 @@ export function narratorWireText(text) {
     return text;
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) return text;
+  if (
+    Object.hasOwn(value, "questProposal") &&
+    !Object.hasOwn(value, "narrative")
+  ) {
+    if (
+      value.questProposal &&
+      typeof value.questProposal === "object" &&
+      !Array.isArray(value.questProposal)
+    ) {
+      fillNulls(value.questProposal, ["description"]);
+    }
+    return JSON.stringify(value);
+  }
   if (!Object.hasOwn(value, "effects")) value.effects = [];
   if (!Object.hasOwn(value, "world")) value.world = null;
   if (!Object.hasOwn(value, "choices")) value.choices = [];

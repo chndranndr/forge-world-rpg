@@ -2862,3 +2862,190 @@ test("narrator deadline during repair fails without committing a late response",
   assert.deepEqual(db.getHistory(sessionId), history);
   assert.equal(db.getRun(sessionId, requestId).status, "failed");
 });
+
+test("turn records structured fallback warning, ledger categories, quest proposal trace, and run outcome", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-usage-ledger-session";
+  const requestId = "runtime-usage-ledger-turn";
+  startSession(db, definition("runtime-usage-ledger-game"), sessionId);
+
+  const candidate = {
+    title: "Deliver the harbor letter",
+    description: null,
+    stages: [
+      {
+        title: "Visit Morroc",
+        objectives: [
+          {
+            description: "Reach Morroc gate.",
+            condition: { kind: "location", locationName: "Morroc" },
+          },
+        ],
+      },
+    ],
+  };
+
+  const originalFetch = globalThis.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  let calls = 0;
+  console.warn = (...args) => warnings.push(args.map(String).join(" "));
+  globalThis.fetch = async () => {
+    calls += 1;
+    if (calls === 1) {
+      return new Response(
+        JSON.stringify({
+          error: { message: "response_format json_schema unsupported" },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (calls === 2) {
+      return openRouterResponse(
+        {
+          narrative: "Invalid first draft.",
+          effects: [{ type: "RESOURCE_CHANGE", operation: "ADD", value: 3 }],
+          choices: [],
+        },
+        "ledger-invalid-draft",
+      );
+    }
+    if (calls === 3) {
+      return openRouterResponse(
+        {
+          narrative: "Aiko hands over a sealed letter.",
+          effects: [
+            {
+              type: "RESOURCE_CHANGE",
+              target: "coin",
+              operation: "ADD",
+              value: 5,
+            },
+          ],
+          choices: [],
+          questProposal: "requested",
+        },
+        "ledger-accepted-draft",
+      );
+    }
+    return openRouterResponse({ questProposal: candidate }, "ledger-proposal");
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    console.warn = originalWarn;
+  });
+
+  const result = await run(db, {
+    sessionId,
+    requestId,
+    work: { kind: "turn", input: "I ask Aiko about the road." },
+  });
+  assert.equal(
+    result.run.status,
+    "committed",
+    JSON.stringify(result.run.error),
+  );
+  assert.equal(calls, 4);
+  assert.ok(
+    warnings.some((entry) =>
+      entry.includes("[fworld] structured output fallback"),
+    ),
+  );
+  assert.equal(
+    warnings.some((entry) => entry.includes(providerKey)),
+    false,
+  );
+
+  const summary = db.getUsageSummary(sessionId, requestId);
+  assert.equal(summary.requests, 4);
+  assert.equal(summary.repairs, 1);
+  assert.deepEqual(summary.outputModes, {
+    structured: 2,
+    legacy_fallback: 2,
+  });
+  assert.deepEqual(summary.schemaErrorCategories, {
+    provider_incompatible: 1,
+    response_schema_invalid: 1,
+  });
+  assert.equal(summary.runOutcome, "accepted");
+
+  const trace = db.getContextTelemetry(sessionId, requestId).trace;
+  assert.equal(
+    trace.events.filter((event) => event.kind === "outcome").length,
+    1,
+  );
+  assert.ok(
+    trace.events.some(
+      (event) =>
+        event.kind === "model" &&
+        event.attempt === 4 &&
+        event.outputMode === "structured",
+    ),
+  );
+});
+
+test("cumulative token budget failure leaves SQLite state unchanged and records AI_TOKEN_BUDGET_EXCEEDED", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-budget-session";
+  const requestId = "runtime-budget-turn";
+  startSession(db, definition("runtime-budget-game"), sessionId);
+  const before = db.getSession(sessionId);
+  const history = db.getHistory(sessionId);
+
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return new Response(
+      JSON.stringify({
+        id: "budget-overrun",
+        object: "chat.completion",
+        created: 1,
+        model: "openai/gpt-4o-mini",
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: narratorWireText(
+                JSON.stringify({
+                  narrative: "Huge response draft.",
+                  effects: [
+                    { type: "RESOURCE_CHANGE", operation: "ADD", value: 1 },
+                  ],
+                  choices: [],
+                }),
+              ),
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: {
+          prompt_tokens: 100_000,
+          completion_tokens: 70_000,
+          total_tokens: 170_000,
+        },
+      }),
+      { headers: { "Content-Type": "application/json" } },
+    );
+  };
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const result = await run(db, {
+    sessionId,
+    requestId,
+    work: { kind: "turn", input: "I wait." },
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.run.status, "failed");
+  assert.equal(result.run.error.code, "AI_TOKEN_BUDGET_EXCEEDED");
+  assert.deepEqual(db.getSession(sessionId), before);
+  assert.deepEqual(db.getHistory(sessionId), history);
+  assert.equal(db.getUsageSummary(sessionId, requestId).runOutcome, "failed");
+  const outcome = db
+    .getContextTelemetry(sessionId, requestId)
+    .trace.events.find((event) => event.kind === "outcome");
+  assert.equal(outcome.classification, "token_budget_exceeded");
+});

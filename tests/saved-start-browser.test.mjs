@@ -431,30 +431,95 @@ test(
         let providerRequests = 0;
         provider = createServer((req, res) => {
           providerRequests++;
-          req.resume();
+          const chunks = [];
+          req.on("data", (chunk) => chunks.push(chunk));
           req.on("end", () => {
-            const candidate = {
-              title: "Kurir Pelabuhan Laros",
-              description: "Paket yang tidak pernah sampai.",
-              genre: "drama",
-              tone: "melankolis",
-              setting: "Pelabuhan Laros dengan dermaga basah dan gudang tua.",
-              worldRules: "Surat tanpa cap guild tidak boleh melewati dermaga.",
-              openingHook: "Paket itu masih di tanganmu saat air pasang naik.",
-              player: { name: "Ari", role: "kurir", goal: "Mengantar paket" },
-              characters: [
-                {
-                  name: "Mira",
-                  role: "pemilik kedai",
-                  description: "Menjaga rahasia.",
-                  personality: ["waspada"],
-                  goal: "Melindungi kedainya",
+            const rawBody = Buffer.concat(chunks).toString("utf8");
+            let parsedBody;
+            try {
+              parsedBody = JSON.parse(rawBody);
+            } catch {
+              parsedBody = {};
+            }
+            const userContent =
+              parsedBody?.messages?.find((entry) => entry.role === "user")
+                ?.content ?? rawBody;
+            let payload;
+            if (userContent.includes('"kind":"opening"')) {
+              payload = {
+                narrative:
+                  "Cahaya ungu berdenyut dari laci mejamu di lantai sembilan.",
+                effects: [],
+                choices: [],
+              };
+            } else if (userContent.includes('"kind":"turn"')) {
+              payload = {
+                narrative:
+                  "Kamu menyentuh artefak itu dan merasakan energi mistis mengalir.",
+                effects: [],
+                choices: [],
+              };
+            } else if (
+              userContent.includes(
+                "office worker finds an artifact granting mystical power",
+              )
+            ) {
+              payload = {
+                title: "Artefak di Lantai Sembilan",
+                description:
+                  "Seorang pegawai lembur menemukan relik bercahaya di laci arsip.",
+                genre: "urban fantasy",
+                tone: "tegang",
+                setting:
+                  "Gedung perkantoran lantai sembilan yang lengang setelah tengah malam.",
+                worldRules:
+                  "Setiap aktivasi artefak menguras tenaga dan memicu alarm gedung.",
+                openingHook:
+                  "Sebuah artefak berukir rune berdenyut dari dalam laci mejamu.",
+                player: {
+                  name: "Raka",
+                  role: "pegawai kantor",
+                  goal: "Bertahan sampai pagi",
                 },
-              ],
-              goals: ["Antar paket ke gudang tua"],
-              milestones: ["Paket sampai"],
-              tensions: ["Guild pelayaran menutup dermaga saat air pasang."],
-            };
+                characters: [
+                  {
+                    name: "Sinta",
+                    role: "auditor malam",
+                    description: "Mencatat setiap kejanggalan lantai sembilan.",
+                    personality: ["teliti"],
+                    goal: "Mengunci ruang arsip",
+                  },
+                ],
+                goals: ["Cari tahu asal artefak"],
+                milestones: ["Keluar dari gedung sebelum fajar"],
+                tensions: ["Satpam malam mulai memeriksa koridor."],
+              };
+            } else {
+              payload = {
+                title: "Kurir Pelabuhan Laros",
+                description: "Paket yang tidak pernah sampai.",
+                genre: "drama",
+                tone: "melankolis",
+                setting: "Pelabuhan Laros dengan dermaga basah dan gudang tua.",
+                worldRules:
+                  "Surat tanpa cap guild tidak boleh melewati dermaga.",
+                openingHook:
+                  "Paket itu masih di tanganmu saat air pasang naik.",
+                player: { name: "Ari", role: "kurir", goal: "Mengantar paket" },
+                characters: [
+                  {
+                    name: "Mira",
+                    role: "pemilik kedai",
+                    description: "Menjaga rahasia.",
+                    personality: ["waspada"],
+                    goal: "Melindungi kedainya",
+                  },
+                ],
+                goals: ["Antar paket ke gudang tua"],
+                milestones: ["Paket sampai"],
+                tensions: ["Guild pelayaran menutup dermaga saat air pasang."],
+              };
+            }
             res.writeHead(200, { "content-type": "application/json" });
             res.end(
               JSON.stringify({
@@ -467,7 +532,7 @@ test(
                     index: 0,
                     message: {
                       role: "assistant",
-                      content: JSON.stringify(candidate),
+                      content: JSON.stringify(payload),
                     },
                     finish_reason: "stop",
                   },
@@ -670,6 +735,65 @@ test(
           "seed draft editor",
         );
         await saveAndStart(seeded, "Kurir Pelabuhan Laros");
+
+        const artifact = await openLibrary();
+        await fill(
+          artifact,
+          ".seed-panel textarea",
+          "office worker finds an artifact granting mystical power",
+        );
+        await click(artifact, "Buat draft dari premis");
+        await waitFor(
+          () =>
+            artifact.evaluate(
+              `document.querySelector('.seed-preview')?.textContent.includes('Artefak di Lantai Sembilan')`,
+            ),
+          "artifact seed preview",
+        );
+        await click(artifact, "Buka editor dengan draft dari premis");
+        await waitFor(
+          () =>
+            artifact.evaluate(
+              `document.querySelector('[data-field-key="title"]')?.value === 'Artefak di Lantai Sembilan'`,
+            ),
+          "artifact draft editor",
+        );
+        await saveAndStart(artifact, "Artefak di Lantai Sembilan");
+        await waitFor(
+          () =>
+            artifact.evaluate(
+              `Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === 'Buka adegan pertama' && !b.disabled)`,
+            ),
+          "opening trigger ready",
+        );
+        await click(artifact, "Buka adegan pertama");
+        await waitFor(
+          () =>
+            artifact.evaluate(
+              `document.querySelector('.narration')?.textContent.includes('Cahaya ungu berdenyut')`,
+            ),
+          "opening narration rendered",
+        );
+        await waitFor(
+          () =>
+            artifact.evaluate(
+              `Boolean(document.querySelector('#action-input') && !document.querySelector('#action-input').disabled)`,
+            ),
+          "free text composer enabled with zero suggested choices",
+        );
+        await fill(
+          artifact,
+          "#action-input",
+          "Aku menyentuh artefak itu dengan hati-hati.",
+        );
+        await click(artifact, "Kirim");
+        await waitFor(
+          () =>
+            artifact.evaluate(
+              `Array.from(document.querySelectorAll('.narration')).some(el => el.textContent.includes('energi mistis mengalir'))`,
+            ),
+          "free text turn narration rendered",
+        );
       },
     );
   },

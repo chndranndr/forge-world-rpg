@@ -17,6 +17,7 @@ import {
   NarratorContentFilteredError,
   NarratorResponseError,
   NarratorTimeoutError,
+  NarratorTokenBudgetError,
 } from "./agent/runtime.js";
 import { applyQuestEvent, applyWorldAction } from "./quest-turn.js";
 import {
@@ -194,6 +195,12 @@ function errorForStorage(
   if (error instanceof NarratorTimeoutError) {
     return {
       code: "AI_TIMEOUT",
+      message: error.message,
+    };
+  }
+  if (error instanceof NarratorTokenBudgetError) {
+    return {
+      code: "AI_TOKEN_BUDGET_EXCEEDED",
       message: error.message,
     };
   }
@@ -419,6 +426,7 @@ async function runStarted(
     const worldMap = knowledge.worldMap;
     const movement = knowledge.movement;
     const attempts = new Map<number, string>();
+    const attemptIds = new Map<number, string>();
     const proposalState =
       kind === "turn" ? db.getQuestSessionState(session.id) : undefined;
     const outcome = await runNarrator({
@@ -462,6 +470,16 @@ async function runStarted(
       onContext: (telemetry) =>
         db.saveContextTelemetry(session.id, input.requestId, telemetry),
       searchMemory: knowledge.searchMemory,
+      onFallback: (event) => {
+        console.warn("[fworld] structured output fallback", {
+          sessionId: session.id,
+          requestId: input.requestId,
+          provider: event.provider,
+          model: event.model,
+          outputMode: event.outputMode,
+          classification: event.classification,
+        });
+      },
       onAttemptStart: async (event) => {
         const record = db.startAiRequest({
           sessionId: session.id,
@@ -472,6 +490,23 @@ async function runStarted(
           model: event.model,
         });
         attempts.set(event.step, record.id);
+        attemptIds.set(event.step, record.id);
+      },
+      onAttemptMetadata: async (event) => {
+        const id = attemptIds.get(event.step);
+        if (!id) return;
+        db.annotateAiRequest(id, {
+          ...(event.phase === undefined ? {} : { phase: event.phase }),
+          ...(event.outputMode === undefined
+            ? {}
+            : { outputMode: event.outputMode }),
+          ...(event.schemaErrorCategory === undefined
+            ? {}
+            : { schemaErrorCategory: event.schemaErrorCategory }),
+          ...(event.toolErrorCategory === undefined
+            ? {}
+            : { toolErrorCategory: event.toolErrorCategory }),
+        });
       },
       onAttemptFinish: async (event) => {
         const id = attempts.get(event.step);
@@ -506,6 +541,7 @@ async function runStarted(
         boundRevision: session.revision,
       };
       db.completeReadOnlyRun(input.sessionId, input.requestId, result);
+      db.finishAiRunOutcome(input.sessionId, input.requestId, "accepted");
       return;
     }
 
@@ -791,7 +827,11 @@ async function runStarted(
           kind === "turn" || kind === "opening" ? outcome.response.choices : [],
       },
     });
+    db.finishAiRunOutcome(input.sessionId, input.requestId, "accepted");
   } catch (error) {
+    try {
+      db.finishAiRunOutcome(input.sessionId, input.requestId, "failed");
+    } catch {}
     const failure = errorForStorage(error, input.providerKey);
     if (
       failure.code === "RUN_FAILED" ||

@@ -93,7 +93,7 @@ import {
 
 export { ImportError } from "../shared/validation.js";
 
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 const DOCUMENT_LIMIT = 2 * 1024 * 1024;
 const TRANSFER_LIMIT = 32 * 1024 * 1024;
 const ID_LIMIT = 256;
@@ -113,6 +113,8 @@ const AI_KINDS = new Set([
   "world_seed",
 ]);
 const AI_STATUSES = new Set(["running", "succeeded", "failed", "unknown"]);
+const AI_PHASES = new Set(["initial", "repair"]);
+const AI_OUTCOMES = new Set(["accepted", "failed"]);
 const MESSAGE_AUDIENCE_SCOPE = `(
   m.visibility = 'public' OR (
     m.visibility = 'private' AND EXISTS (
@@ -252,17 +254,27 @@ export interface AiRequestRecord {
   attempt: number;
   provider: AiConfig["provider"];
   model: string;
+  phase: "initial" | "repair" | null;
+  outputMode: AgentTraceOutputMode | null;
   status: "running" | "succeeded" | "failed" | "unknown";
   usage: Required<AiUsage>;
   latencyMs: number | null;
   finishReason: string | null;
+  schemaErrorCategory: AgentTraceClassification | null;
+  toolErrorCategory: AgentTraceClassification | null;
+  runOutcome: "accepted" | "failed" | null;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface UsageSummary {
   requests: number;
+  repairs: number;
   statuses: Record<AiRequestRecord["status"], number>;
+  outputModes: Partial<Record<AgentTraceOutputMode, number>>;
+  schemaErrorCategories: Partial<Record<AgentTraceClassification, number>>;
+  toolErrorCategories: Partial<Record<AgentTraceClassification, number>>;
+  runOutcome: "accepted" | "failed" | null;
   inputTokens: number | null;
   outputTokens: number | null;
   totalTokens: number | null;
@@ -318,6 +330,8 @@ export interface AiRequestStart {
   attempt: number;
   provider: AiConfig["provider"];
   model: string;
+  phase?: "initial" | "repair" | null;
+  outputMode?: AgentTraceOutputMode | null;
 }
 
 export interface AiRequestFinish {
@@ -325,6 +339,11 @@ export interface AiRequestFinish {
   usage?: AiUsage;
   latencyMs?: number | null;
   finishReason?: string | null;
+  phase?: "initial" | "repair" | null;
+  outputMode?: AgentTraceOutputMode | null;
+  schemaErrorCategory?: AgentTraceClassification | null;
+  toolErrorCategory?: AgentTraceClassification | null;
+  runOutcome?: "accepted" | "failed" | null;
 }
 
 export interface SessionUpdate {
@@ -679,11 +698,13 @@ const TRACE_CLASSIFICATIONS: Record<string, true> = {
   tool_name_unknown: true,
   tool_arguments_invalid: true,
   tool_unavailable: true,
+  tool_rejected: true,
   effect_id_invalid: true,
   domain_rejected: true,
   content_filtered: true,
   output_truncated: true,
   timeout: true,
+  token_budget_exceeded: true,
   provider_incompatible: true,
   provider_error: true,
 };
@@ -1460,6 +1481,53 @@ function readRun(row: SqlRow): RunRecord {
   };
 }
 
+function readAiPhase(
+  value: unknown,
+  label = "AI phase",
+): "initial" | "repair" | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !AI_PHASES.has(value)) {
+    throw new ValidationError(`${label} tidak valid.`);
+  }
+  return value as "initial" | "repair";
+}
+
+function readAiOutputMode(
+  value: unknown,
+  label = "AI outputMode",
+): AgentTraceOutputMode | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !Object.hasOwn(TRACE_OUTPUT_MODES, value)) {
+    throw new ValidationError(`${label} tidak valid.`);
+  }
+  return value as AgentTraceOutputMode;
+}
+
+function readAiClassification(
+  value: unknown,
+  label = "AI classification",
+): AgentTraceClassification | null {
+  if (value === undefined || value === null) return null;
+  if (
+    typeof value !== "string" ||
+    !Object.hasOwn(TRACE_CLASSIFICATIONS, value)
+  ) {
+    throw new ValidationError(`${label} tidak valid.`);
+  }
+  return value as AgentTraceClassification;
+}
+
+function readAiOutcome(
+  value: unknown,
+  label = "AI runOutcome",
+): "accepted" | "failed" | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string" || !AI_OUTCOMES.has(value)) {
+    throw new ValidationError(`${label} tidak valid.`);
+  }
+  return value as "accepted" | "failed";
+}
+
 function readAiRequest(row: SqlRow): AiRequestRecord {
   const provider = String(row.provider);
   const kind = String(row.kind);
@@ -1473,6 +1541,20 @@ function readAiRequest(row: SqlRow): AiRequestRecord {
   ) {
     throw new CorruptDatabaseError("Ledger AI rusak.");
   }
+  let phase: "initial" | "repair" | null;
+  let outputMode: AgentTraceOutputMode | null;
+  let schemaErrorCategory: AgentTraceClassification | null;
+  let toolErrorCategory: AgentTraceClassification | null;
+  let runOutcome: "accepted" | "failed" | null;
+  try {
+    phase = readAiPhase(row.phase);
+    outputMode = readAiOutputMode(row.output_mode);
+    schemaErrorCategory = readAiClassification(row.schema_error_category);
+    toolErrorCategory = readAiClassification(row.tool_error_category);
+    runOutcome = readAiOutcome(row.run_outcome);
+  } catch {
+    throw new CorruptDatabaseError("Ledger AI rusak.");
+  }
   return {
     id: String(row.id),
     sessionId: row.session_id === null ? null : String(row.session_id),
@@ -1481,6 +1563,8 @@ function readAiRequest(row: SqlRow): AiRequestRecord {
     attempt: Number(row.attempt),
     provider,
     model: String(row.model),
+    phase,
+    outputMode,
     status,
     usage: {
       inputTokens: row.input_tokens === null ? null : Number(row.input_tokens),
@@ -1496,6 +1580,9 @@ function readAiRequest(row: SqlRow): AiRequestRecord {
     },
     latencyMs: row.latency_ms === null ? null : Number(row.latency_ms),
     finishReason: row.finish_reason === null ? null : String(row.finish_reason),
+    schemaErrorCategory,
+    toolErrorCategory,
+    runOutcome,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -2262,6 +2349,8 @@ export class GameDatabase {
         attempt INTEGER NOT NULL CHECK (attempt > 0),
         provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
         model TEXT NOT NULL,
+        phase TEXT CHECK (phase IS NULL OR phase IN ('initial','repair')),
+        output_mode TEXT CHECK (output_mode IS NULL OR output_mode IN ('structured','legacy','legacy_fallback')),
         input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
         output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
         total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
@@ -2270,6 +2359,9 @@ export class GameDatabase {
         status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','unknown')),
         latency_ms INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
         finish_reason TEXT,
+        schema_error_category TEXT,
+        tool_error_category TEXT,
+        run_outcome TEXT CHECK (run_outcome IS NULL OR run_outcome IN ('accepted','failed')),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       ) STRICT;
@@ -2727,6 +2819,8 @@ export class GameDatabase {
         attempt INTEGER NOT NULL CHECK (attempt > 0),
         provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
         model TEXT NOT NULL,
+        phase TEXT CHECK (phase IS NULL OR phase IN ('initial','repair')),
+        output_mode TEXT CHECK (output_mode IS NULL OR output_mode IN ('structured','legacy','legacy_fallback')),
         input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
         output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
         total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
@@ -2735,6 +2829,9 @@ export class GameDatabase {
         status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','unknown')),
         latency_ms INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
         finish_reason TEXT,
+        schema_error_category TEXT,
+        tool_error_category TEXT,
+        run_outcome TEXT CHECK (run_outcome IS NULL OR run_outcome IN ('accepted','failed')),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       ) STRICT;
@@ -2757,6 +2854,39 @@ export class GameDatabase {
         ON ai_requests(session_id, request_id, kind, attempt)
         WHERE request_id IS NOT NULL;
     `);
+  }
+
+  #ensureV13Schema(): void {
+    const columns = this.#db
+      .prepare("PRAGMA table_info(ai_requests)")
+      .all() as SqlRow[];
+    const has = (name: string) =>
+      columns.some((column) => column.name === name);
+    if (!has("phase")) {
+      this.#db.exec(
+        "ALTER TABLE ai_requests ADD COLUMN phase TEXT CHECK (phase IS NULL OR phase IN ('initial','repair'))",
+      );
+    }
+    if (!has("output_mode")) {
+      this.#db.exec(
+        "ALTER TABLE ai_requests ADD COLUMN output_mode TEXT CHECK (output_mode IS NULL OR output_mode IN ('structured','legacy','legacy_fallback'))",
+      );
+    }
+    if (!has("schema_error_category")) {
+      this.#db.exec(
+        "ALTER TABLE ai_requests ADD COLUMN schema_error_category TEXT",
+      );
+    }
+    if (!has("tool_error_category")) {
+      this.#db.exec(
+        "ALTER TABLE ai_requests ADD COLUMN tool_error_category TEXT",
+      );
+    }
+    if (!has("run_outcome")) {
+      this.#db.exec(
+        "ALTER TABLE ai_requests ADD COLUMN run_outcome TEXT CHECK (run_outcome IS NULL OR run_outcome IN ('accepted','failed'))",
+      );
+    }
   }
 
   #migrate(): void {
@@ -2782,6 +2912,7 @@ export class GameDatabase {
       version !== 9 &&
       version !== 10 &&
       version !== 11 &&
+      version !== 12 &&
       version !== SCHEMA_VERSION
     ) {
       throw new DatabaseError(
@@ -2824,6 +2955,7 @@ export class GameDatabase {
           END;
       `);
       this.#ensureAiRequestProviderCheck();
+      this.#ensureV13Schema();
       const initializeQuestState = this.#db.prepare(
         "UPDATE sessions SET quest_state_json = ? WHERE id = ? AND quest_state_json IS NULL",
       );
@@ -6084,6 +6216,8 @@ export class GameDatabase {
       throw new ValidationError("attempt harus integer positif.");
     }
     const ai = normalizeAi({ provider: input.provider, model: input.model });
+    const phase = readAiPhase(input.phase, "phase");
+    const outputMode = readAiOutputMode(input.outputMode, "outputMode");
     const created = now();
     this.#transaction(() => {
       if (input.kind !== "connection_test" && input.requestId != null) {
@@ -6105,7 +6239,7 @@ export class GameDatabase {
       this.#db
         .prepare(
           `INSERT INTO ai_requests(id, session_id, request_id, kind, attempt, provider, model,
-           status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
+           phase, output_mode, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
         )
         .run(
           id,
@@ -6115,6 +6249,8 @@ export class GameDatabase {
           input.attempt,
           ai.provider,
           ai.model,
+          phase,
+          outputMode,
           created,
           created,
         );
@@ -6144,15 +6280,56 @@ export class GameDatabase {
     ) {
       throw new ValidationError("finishReason tidak valid.");
     }
+    const phase =
+      finish.phase === undefined
+        ? undefined
+        : readAiPhase(finish.phase, "phase");
+    const outputMode =
+      finish.outputMode === undefined
+        ? undefined
+        : readAiOutputMode(finish.outputMode, "outputMode");
+    const schemaErrorCategory =
+      finish.schemaErrorCategory === undefined
+        ? undefined
+        : readAiClassification(
+            finish.schemaErrorCategory,
+            "schemaErrorCategory",
+          );
+    const toolErrorCategory =
+      finish.toolErrorCategory === undefined
+        ? undefined
+        : readAiClassification(finish.toolErrorCategory, "toolErrorCategory");
+    const runOutcome =
+      finish.runOutcome === undefined
+        ? undefined
+        : readAiOutcome(finish.runOutcome, "runOutcome");
     return this.#transaction(() => {
       const current = this.#getAiRequest(id);
       if (!current) throw new NotFoundError("AI request tidak ditemukan.");
+      const nextPhase = phase === undefined ? current.phase : phase;
+      const nextOutputMode =
+        outputMode === undefined ? current.outputMode : outputMode;
+      const nextSchemaError =
+        schemaErrorCategory === undefined
+          ? current.schemaErrorCategory
+          : schemaErrorCategory;
+      const nextToolError =
+        toolErrorCategory === undefined
+          ? current.toolErrorCategory
+          : toolErrorCategory;
+      const nextOutcome =
+        runOutcome === undefined ? current.runOutcome : runOutcome;
       if (current.status !== "running") {
         const same =
           current.status === finish.status &&
           canonicalJson(current.usage) === canonicalJson(usage) &&
           current.latencyMs === latency &&
-          current.finishReason === reason;
+          current.finishReason === reason &&
+          current.phase === nextPhase &&
+          current.outputMode === nextOutputMode &&
+          current.schemaErrorCategory === nextSchemaError &&
+          current.toolErrorCategory === nextToolError &&
+          current.runOutcome === nextOutcome;
         if (same) return current;
         throw new ConflictError(
           "AI request telah selesai dengan hasil berbeda.",
@@ -6163,7 +6340,9 @@ export class GameDatabase {
         .prepare(
           `UPDATE ai_requests SET input_tokens = ?, output_tokens = ?, total_tokens = ?,
            cached_input_tokens = ?, reasoning_tokens = ?, status = ?, latency_ms = ?,
-           finish_reason = ?, updated_at = ? WHERE id = ? AND status = 'running'`,
+           finish_reason = ?, phase = ?, output_mode = ?, schema_error_category = ?,
+           tool_error_category = ?, run_outcome = ?, updated_at = ?
+           WHERE id = ? AND status = 'running'`,
         )
         .run(
           usage.inputTokens,
@@ -6174,10 +6353,92 @@ export class GameDatabase {
           finish.status,
           latency,
           reason,
+          nextPhase,
+          nextOutputMode,
+          nextSchemaError,
+          nextToolError,
+          nextOutcome,
           updated,
           id,
         );
       return this.#getAiRequest(id)!;
+    });
+  }
+
+  annotateAiRequest(
+    id: string,
+    patch: {
+      phase?: "initial" | "repair" | null;
+      outputMode?: AgentTraceOutputMode | null;
+      schemaErrorCategory?: AgentTraceClassification | null;
+      toolErrorCategory?: AgentTraceClassification | null;
+    },
+  ): AiRequestRecord {
+    assertId(id, "aiRequest.id");
+    const phase =
+      patch.phase === undefined ? undefined : readAiPhase(patch.phase, "phase");
+    const outputMode =
+      patch.outputMode === undefined
+        ? undefined
+        : readAiOutputMode(patch.outputMode, "outputMode");
+    const schemaErrorCategory =
+      patch.schemaErrorCategory === undefined
+        ? undefined
+        : readAiClassification(
+            patch.schemaErrorCategory,
+            "schemaErrorCategory",
+          );
+    const toolErrorCategory =
+      patch.toolErrorCategory === undefined
+        ? undefined
+        : readAiClassification(patch.toolErrorCategory, "toolErrorCategory");
+    return this.#transaction(() => {
+      const current = this.#getAiRequest(id);
+      if (!current) throw new NotFoundError("AI request tidak ditemukan.");
+      const nextPhase = phase === undefined ? current.phase : phase;
+      const nextOutputMode =
+        outputMode === undefined ? current.outputMode : outputMode;
+      const nextSchemaError =
+        schemaErrorCategory === undefined
+          ? current.schemaErrorCategory
+          : schemaErrorCategory;
+      const nextToolError =
+        toolErrorCategory === undefined
+          ? current.toolErrorCategory
+          : toolErrorCategory;
+      this.#db
+        .prepare(
+          `UPDATE ai_requests SET phase = ?, output_mode = ?,
+           schema_error_category = ?, tool_error_category = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          nextPhase,
+          nextOutputMode,
+          nextSchemaError,
+          nextToolError,
+          now(),
+          id,
+        );
+      return this.#getAiRequest(id)!;
+    });
+  }
+
+  finishAiRunOutcome(
+    sessionId: string,
+    requestId: string,
+    runOutcome: "accepted" | "failed",
+  ): void {
+    assertId(sessionId, "session.id");
+    assertId(requestId, "requestId");
+    const validatedOutcome = readAiOutcome(runOutcome, "runOutcome");
+    this.#transaction(() => {
+      this.#db
+        .prepare(
+          `UPDATE ai_requests SET run_outcome = ?, updated_at = ?
+           WHERE session_id = ? AND request_id = ?`,
+        )
+        .run(validatedOutcome, now(), sessionId, requestId);
     });
   }
 
@@ -6194,6 +6455,7 @@ export class GameDatabase {
     const row = this.#db
       .prepare(
         `SELECT COUNT(*) AS requests,
+         SUM(phase = 'repair') AS repairs,
          SUM(status = 'running') AS running, SUM(status = 'succeeded') AS succeeded,
          SUM(status = 'failed') AS failed, SUM(status = 'unknown') AS unknown,
          SUM(input_tokens) AS input, COUNT(input_tokens) AS input_known,
@@ -6206,16 +6468,58 @@ export class GameDatabase {
          FROM ai_requests WHERE ${where}`,
       )
       .get(...params) as SqlRow;
+    const categoryRows = this.#db
+      .prepare(
+        `SELECT output_mode, schema_error_category, tool_error_category, run_outcome
+         FROM ai_requests WHERE ${where} ORDER BY attempt ASC, created_at ASC`,
+      )
+      .all(...params) as SqlRow[];
+    const outputModes: Partial<Record<AgentTraceOutputMode, number>> = {};
+    const schemaErrorCategories: Partial<
+      Record<AgentTraceClassification, number>
+    > = {};
+    const toolErrorCategories: Partial<
+      Record<AgentTraceClassification, number>
+    > = {};
+    let runOutcome: "accepted" | "failed" | null = null;
+    for (const entry of categoryRows) {
+      if (typeof entry.output_mode === "string") {
+        const mode = entry.output_mode as AgentTraceOutputMode;
+        outputModes[mode] = (outputModes[mode] ?? 0) + 1;
+      }
+      if (typeof entry.schema_error_category === "string") {
+        const category =
+          entry.schema_error_category as AgentTraceClassification;
+        schemaErrorCategories[category] =
+          (schemaErrorCategories[category] ?? 0) + 1;
+      }
+      if (typeof entry.tool_error_category === "string") {
+        const category = entry.tool_error_category as AgentTraceClassification;
+        toolErrorCategories[category] =
+          (toolErrorCategories[category] ?? 0) + 1;
+      }
+      if (
+        requestId !== undefined &&
+        (entry.run_outcome === "accepted" || entry.run_outcome === "failed")
+      ) {
+        runOutcome = entry.run_outcome;
+      }
+    }
     const total = (sum: unknown, count: unknown): number | null =>
       Number(count) === 0 ? null : Number(sum);
     return {
       requests: Number(row.requests),
+      repairs: Number(row.repairs ?? 0),
       statuses: {
         running: Number(row.running ?? 0),
         succeeded: Number(row.succeeded ?? 0),
         failed: Number(row.failed ?? 0),
         unknown: Number(row.unknown ?? 0),
       },
+      outputModes,
+      schemaErrorCategories,
+      toolErrorCategories,
+      runOutcome,
       inputTokens: total(row.input, row.input_known),
       outputTokens: total(row.output, row.output_known),
       totalTokens: total(row.total, row.total_known),
@@ -7451,6 +7755,7 @@ export class GameDatabase {
         version !== 9 &&
         version !== 10 &&
         version !== 11 &&
+        version !== 12 &&
         version !== SCHEMA_VERSION
       ) {
         throw new DatabaseError(

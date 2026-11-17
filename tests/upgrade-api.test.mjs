@@ -1220,5 +1220,5 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const health = await fetch(`${base}/health`, {
     headers: { Origin: "http://127.0.0.1:5173" },
   });
-  assert.equal((await health.json()).schemaVersion, 12);
+  assert.equal((await health.json()).schemaVersion, 13);
 });
