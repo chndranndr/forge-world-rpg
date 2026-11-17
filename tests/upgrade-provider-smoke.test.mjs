@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runDiagnostics } from "../scripts/upgrade-provider-smoke.mjs";
+import {
+  resolveProviders,
+  runDiagnostics,
+} from "../scripts/upgrade-provider-smoke.mjs";
 
 test("smoke diagnostics expose only fixed categories from stored errors and traces", () => {
   const secret = "private-story-and-secret-token";
@@ -151,4 +154,39 @@ test("provider messages produce fixed keyword signals without exposing text", ()
     "tool_mode",
   ]);
   assert.equal(JSON.stringify(diagnostic).includes(secret), false);
+});
+
+test("resolveProviders defaults Gemini to gemini-4-hydrogen and honors env and CLI overrides", () => {
+  assert.deepEqual(resolveProviders([], {}), [
+    { provider: "gemini", model: "gemini-4-hydrogen" },
+    { provider: "openrouter", model: "google/gemini-3.8-flash" },
+  ]);
+  assert.deepEqual(
+    resolveProviders([], { FWORLD_SMOKE_GEMINI_MODEL: "gemini-3.8-flash" }),
+    [
+      { provider: "gemini", model: "gemini-3.8-flash" },
+      { provider: "openrouter", model: "google/gemini-3.8-flash" },
+    ],
+  );
+  assert.deepEqual(
+    resolveProviders(["--gemini-model", "gemini-3.8-flash"], {
+      FWORLD_SMOKE_GEMINI_MODEL: "gemini-other",
+    }),
+    [
+      { provider: "gemini", model: "gemini-3.8-flash" },
+      { provider: "openrouter", model: "google/gemini-3.8-flash" },
+    ],
+  );
+  assert.deepEqual(resolveProviders(["--gemini-model=gemini-3.8-flash"], {}), [
+    { provider: "gemini", model: "gemini-3.8-flash" },
+    { provider: "openrouter", model: "google/gemini-3.8-flash" },
+  ]);
+  assert.throws(
+    () => resolveProviders(["--gemini-model"], {}),
+    /Missing value for --gemini-model/,
+  );
+  assert.throws(
+    () => resolveProviders(["--gemini-model", "   "], {}),
+    /must not be empty/,
+  );
 });

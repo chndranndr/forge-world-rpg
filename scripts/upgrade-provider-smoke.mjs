@@ -14,16 +14,52 @@ const START_LOCATION_ID = "loc:prontera";
 const DESTINATION_LOCATION_ID = "loc:morroc";
 const DESTINATION_NPC_ID = "npc:morroc_guard";
 const MOVEMENT_ACTION = "Aku berangkat ke Morroc.";
-const PROVIDERS = [
-  { provider: "gemini", model: "gemini-4-hydrogen" },
-  { provider: "openrouter", model: "google/gemini-3.8-flash" },
-];
+const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+const DEFAULT_OPENROUTER_MODEL = "google/gemini-3.8-flash";
 
 class SmokeError extends Error {
   constructor(code, message) {
     super(message);
     this.code = code;
   }
+}
+
+export function resolveProviders(
+  argv = process.argv.slice(2),
+  env = process.env,
+) {
+  let cliGeminiModel;
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--gemini-model") {
+      const next = argv[index + 1];
+      if (next === undefined || next.startsWith("--")) {
+        throw new SmokeError(
+          "INVALID_ARGUMENT",
+          "Missing value for --gemini-model.",
+        );
+      }
+      cliGeminiModel = next;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--gemini-model=")) {
+      cliGeminiModel = arg.slice("--gemini-model=".length);
+    }
+  }
+  const rawGeminiModel =
+    cliGeminiModel ?? env.FWORLD_SMOKE_GEMINI_MODEL ?? DEFAULT_GEMINI_MODEL;
+  const geminiModel = rawGeminiModel.trim();
+  if (!geminiModel) {
+    throw new SmokeError(
+      "INVALID_ARGUMENT",
+      "Gemini smoke model override must not be empty.",
+    );
+  }
+  return [
+    { provider: "gemini", model: geminiModel },
+    { provider: "openrouter", model: DEFAULT_OPENROUTER_MODEL },
+  ];
 }
 
 const allowed = (value, values) => (values.includes(value) ? value : "unknown");
@@ -620,8 +656,9 @@ async function main() {
       );
     }
     const base = `http://127.0.0.1:${address.port}/api`;
+    const providers = resolveProviders();
     const settings = await api(base, "/ai/settings");
-    const configured = PROVIDERS.filter(
+    const configured = providers.filter(
       ({ provider }) => settings?.providers?.[provider]?.configured === true,
     );
 

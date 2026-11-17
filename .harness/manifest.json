@@ -248,7 +248,7 @@
         "node --test --test-concurrency=1 tests/server-db.test.mjs (32 passed on 2026-11-02; disposable SQLite)",
         "npm.cmd run doctor (2026-11-02: failed during TypeScript checks in shared/validation.ts; test and build stages did not run)",
         "npm.cmd run doctor && npm.cmd run eval (2026-11-17 Stage A commit bacf64b: 420/420 tests, client/server typecheck, prettier, builds, and offline eval passed)",
-        "npm.cmd run doctor && npm.cmd run eval (2026-11-17 Stage B commit e6cac79 + Point 1 fix: 433/433 tests, client/server typecheck, prettier, builds, offline eval, and graphify update passed; offline baseline in .audit/phase0-baseline-2026-11-17.json; live smoke in .audit/phase1-live-smoke-2026-11-17.json: OpenRouter google/gemini-3.8-flash VERIFIED 8/8 steps via structured opening + single legacy_fallback movement, direct Gemini gemini-4-hydrogen NOT VERIFIED due to 60s opening timeout after earlier 503 UNAVAILABLE)"
+        "npm.cmd run doctor && npm.cmd run eval (2026-11-17 commit 6e45599 + smoke override: 434/434 tests, client/server typecheck, prettier, builds, offline eval, and graphify update passed; OpenRouter google/gemini-3.8-flash VERIFIED 8/8 steps; direct Gemini gemini-4-hydrogen NOT VERIFIED via 60s timeout/503, and gemini-3.8-flash override in .audit/phase1-live-smoke-2026-11-17-gemini-3.8-flash.json passed opening then hit 503 UNAVAILABLE on movement repair)"
       ]
     },
     "repository_commands": {

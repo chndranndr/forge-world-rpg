@@ -1,0 +1,341 @@
+{
+  "status": "NOT VERIFIED",
+  "providers": [
+    {
+      "provider": "gemini",
+      "model": "gemini-3.8-flash",
+      "status": "NOT VERIFIED",
+      "steps": [
+        {
+          "name": "session-start",
+          "status": "succeeded"
+        },
+        {
+          "name": "session-start-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement",
+          "status": "failed"
+        },
+        {
+          "name": "opening-usage",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-usage",
+          "status": "succeeded"
+        }
+      ],
+      "usage": {
+        "opening": {
+          "requests": 1,
+          "repairs": 0,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1
+          },
+          "schemaErrorCategories": {},
+          "toolErrorCategories": {},
+          "runOutcome": "accepted",
+          "inputTokens": 3641,
+          "outputTokens": 262,
+          "totalTokens": 3903,
+          "cachedInputTokens": 2314,
+          "reasoningTokens": null,
+          "unknownUsageRequests": 0,
+          "latencyMs": 4593
+        },
+        "movement": {
+          "requests": 3,
+          "repairs": 1,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 2,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1,
+            "legacy_fallback": 2
+          },
+          "schemaErrorCategories": {
+            "provider_incompatible": 1,
+            "domain_rejected": 1
+          },
+          "toolErrorCategories": {},
+          "runOutcome": "failed",
+          "inputTokens": 5059,
+          "outputTokens": 873,
+          "totalTokens": 5932,
+          "cachedInputTokens": null,
+          "reasoningTokens": 565,
+          "unknownUsageRequests": 2,
+          "latencyMs": 14409
+        }
+      },
+      "diagnostics": {
+        "opening": {
+          "httpStatus": "unknown",
+          "errorName": "unknown",
+          "providerStatus": "unknown",
+          "providerReason": "unknown",
+          "messageCategories": ["unknown"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "succeeded",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "stop"
+            }
+          ]
+        },
+        "movement": {
+          "httpStatus": 503,
+          "errorName": "AI_APICallError",
+          "providerStatus": "UNAVAILABLE",
+          "providerReason": "unknown",
+          "messageCategories": ["model_routing"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "failed",
+              "outputMode": "structured",
+              "classification": "provider_incompatible",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 2,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "legacy_fallback",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 2,
+              "phase": "initial",
+              "status": "succeeded",
+              "outputMode": "legacy_fallback",
+              "classification": "unknown",
+              "finishReason": "stop"
+            },
+            {
+              "attempt": 3,
+              "phase": "repair",
+              "status": "started",
+              "outputMode": "legacy_fallback",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 3,
+              "phase": "repair",
+              "status": "failed",
+              "outputMode": "legacy_fallback",
+              "classification": "provider_error",
+              "finishReason": "unknown"
+            }
+          ]
+        }
+      },
+      "elapsedMs": 19628,
+      "error": {
+        "code": "RUN_FAILED",
+        "message": "Provider run did not succeed."
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "google/gemini-3.8-flash",
+      "status": "VERIFIED",
+      "steps": [
+        {
+          "name": "session-start",
+          "status": "succeeded"
+        },
+        {
+          "name": "session-start-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-usage",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-usage",
+          "status": "succeeded"
+        }
+      ],
+      "usage": {
+        "opening": {
+          "requests": 1,
+          "repairs": 0,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1
+          },
+          "schemaErrorCategories": {},
+          "toolErrorCategories": {},
+          "runOutcome": "accepted",
+          "inputTokens": 3642,
+          "outputTokens": 293,
+          "totalTokens": 3935,
+          "cachedInputTokens": 2317,
+          "reasoningTokens": 0,
+          "unknownUsageRequests": 0,
+          "latencyMs": 4825
+        },
+        "movement": {
+          "requests": 2,
+          "repairs": 0,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 1,
+            "unknown": 0
+          },
+          "outputModes": {
+            "structured": 1,
+            "legacy_fallback": 1
+          },
+          "schemaErrorCategories": {
+            "provider_incompatible": 1
+          },
+          "toolErrorCategories": {},
+          "runOutcome": "accepted",
+          "inputTokens": 5078,
+          "outputTokens": 325,
+          "totalTokens": 5403,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "unknownUsageRequests": 1,
+          "latencyMs": 8446
+        }
+      },
+      "diagnostics": {
+        "opening": {
+          "httpStatus": "unknown",
+          "errorName": "unknown",
+          "providerStatus": "unknown",
+          "providerReason": "unknown",
+          "messageCategories": ["unknown"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "succeeded",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "stop"
+            }
+          ]
+        },
+        "movement": {
+          "httpStatus": "unknown",
+          "errorName": "unknown",
+          "providerStatus": "unknown",
+          "providerReason": "unknown",
+          "messageCategories": ["unknown"],
+          "modelEvents": [
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "structured",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 1,
+              "phase": "initial",
+              "status": "failed",
+              "outputMode": "structured",
+              "classification": "provider_incompatible",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 2,
+              "phase": "initial",
+              "status": "started",
+              "outputMode": "legacy_fallback",
+              "classification": "unknown",
+              "finishReason": "unknown"
+            },
+            {
+              "attempt": 2,
+              "phase": "initial",
+              "status": "succeeded",
+              "outputMode": "legacy_fallback",
+              "classification": "unknown",
+              "finishReason": "stop"
+            }
+          ]
+        }
+      },
+      "elapsedMs": 13482,
+      "error": null
+    }
+  ]
+}
