@@ -122,3 +122,26 @@ test("message author uses NPC names and never raw ids", () => {
   assert.equal(model.messageAuthor({ role: "NARRATOR" }, {}), "Narator");
   assert.equal(model.messageAuthor({ role: "PLAYER" }, {}), "Pemain");
 });
+
+test("superseded session loads cannot reconcile an older world response", async () => {
+  let currentRequest = 1;
+  let finishWorld;
+  const olderWorld = new Promise((resolve) => {
+    finishWorld = resolve;
+  });
+  const olderLoad = (async () => {
+    const session = { revision: 1 };
+    await olderWorld;
+    return model.currentSessionLoad({ session, request: 1 }, 1, currentRequest);
+  })();
+
+  currentRequest = 2;
+  const newer = model.currentSessionLoad(
+    { session: { revision: 2 }, request: 2 },
+    2,
+    currentRequest,
+  );
+  finishWorld();
+  assert.equal(await olderLoad, null);
+  assert.equal(newer.session.revision, 2);
+});

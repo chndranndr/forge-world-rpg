@@ -1,5 +1,13 @@
 import type { Message } from "./types";
 
+export function currentSessionLoad<T>(
+  value: T,
+  request: number,
+  currentRequest: number,
+): T | null {
+  return request === currentRequest ? value : null;
+}
+
 export interface SceneMessages {
   narration: Message | null;
   dialogue: Message | null;

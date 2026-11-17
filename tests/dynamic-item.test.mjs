@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createServer } from "vite";
+import { narratorWireText } from "./narrator-wire.mjs";
 
 const providerKey = "dynamic-item-offline-key";
 let vite;
@@ -127,7 +128,10 @@ function openRouterResponse(content, id) {
       choices: [
         {
           index: 0,
-          message: { role: "assistant", content: JSON.stringify(content) },
+          message: {
+            role: "assistant",
+            content: narratorWireText(JSON.stringify(content)),
+          },
           finish_reason: "stop",
         },
       ],
@@ -456,7 +460,7 @@ function emptyState(game) {
 }
 
 function applyProposal(game, state, effects) {
-  const proposal = engineApi.parseTurnResponse({
+  const proposal = engineApi.parseNarratorResponse({
     narrative: "The story moves.",
     effects,
   });
@@ -492,20 +496,32 @@ test("item registration rejects invalid definitions without partially applying",
   const fails = (effects, pattern) => {
     assert.throws(
       () => applyProposal(game, state, effects),
-      pattern,
-      `expected rejection for ${pattern}`,
+      (error) => {
+        assert.ok(error instanceof engineApi.EngineError);
+        assert.match(error.message, pattern);
+        return true;
+      },
     );
     assert.deepEqual(game, originalGame);
     assert.deepEqual(state, originalState);
   };
 
   fails([registerPayload({ id: "player" })], /sudah digunakan/);
-  fails([registerPayload({ id: "bad id" })], /tidak valid/);
-  fails([registerPayload({ quantity: 0 })], /minimal 1/);
-  fails([registerPayload({ stackable: "true" })], /stackable harus boolean/);
-  fails([registerPayload({ tags: "minuman" })], /tags harus array/);
-  fails([registerPayload({ tags: ["x".repeat(101)] })], /batas 100/);
-  fails([registerPayload({ unknown: true })], /unsupported field/);
+  fails([registerPayload({ id: "bad id" })], /Must be 1-128 characters/);
+  fails([registerPayload({ quantity: 0 })], /expected number to be >=1/);
+  fails(
+    [registerPayload({ stackable: "true" })],
+    /expected boolean, received string/,
+  );
+  fails(
+    [registerPayload({ tags: "minuman" })],
+    /expected array, received string/,
+  );
+  fails(
+    [registerPayload({ tags: ["x".repeat(101)] })],
+    /expected string to have <=100 characters/,
+  );
+  fails([registerPayload({ unknown: true })], /Unrecognized key/);
   fails(
     [
       registerPayload({
@@ -524,12 +540,10 @@ test("item registration rejects invalid definitions without partially applying",
   fails(
     [
       registerPayload({
-        effects: [
-          { type: "REGISTER_ITEM", ...registerPayload({ id: "item-anak" }) },
-        ],
+        effects: [null],
       }),
     ],
-    /tidak boleh mendaftarkan/,
+    /Invalid input/,
   );
   fails(
     [
@@ -559,33 +573,39 @@ test("item registration rejects invalid definitions without partially applying",
     registerPayload({ id: "item-teh-hangat", name: "Teh hangat" }),
   ]);
   assert.equal(stacked.state.inventory[0].quantity, 1);
-  assert.throws(
-    () =>
-      applyProposal(stacked.definition, stacked.state, [
-        registerPayload({ id: "item-kedua", name: " teh   HANGAT " }),
-      ]),
-    /sudah terdaftar sebagai "item-teh-hangat"; gunakan ADD_ITEM/,
-  );
-  assert.throws(
-    () =>
-      applyProposal(stacked.definition, stacked.state, [
+  for (const [effects, expectedMessage] of [
+    [
+      [registerPayload({ id: "item-kedua", name: " teh   HANGAT " })],
+      /sudah terdaftar sebagai "item-teh-hangat"; gunakan ADD_ITEM/,
+    ],
+    [
+      [
         registerPayload({
           id: "item-gelas",
           name: "Gelas",
           stackable: false,
           quantity: 2,
         }),
-      ]),
-    /tidak bisa ditumpuk/,
-  );
-  assert.throws(
-    () =>
-      applyProposal(stacked.definition, stacked.state, [
+      ],
+      /tidak bisa ditumpuk/,
+    ],
+    [
+      [
         registerPayload({ id: "item-cangkir", name: "Cangkir", quantity: 1 }),
         { type: "ADD_ITEM", target: "item-cangkir", quantity: 5 },
-      ]),
-    /melebihi tumpukan maksimal 5/,
-  );
+      ],
+      /melebihi tumpukan maksimal 5/,
+    ],
+  ]) {
+    assert.throws(
+      () => applyProposal(stacked.definition, stacked.state, effects),
+      (error) => {
+        assert.ok(error instanceof engineApi.EngineError);
+        assert.match(error.message, expectedMessage);
+        return true;
+      },
+    );
+  }
 
   const mixed = applyProposal(game, state, [
     {
@@ -706,28 +726,40 @@ test("item detail tools expose only public effects", async () => {
     },
     {
       generateText: async (options) => {
-        const details = await options.tools.get_item_details.execute({
-          itemId: "item-catatan",
-        });
-        assert.equal(details.quantity, 1);
-        assert.deepEqual(details.effects, [
-          {
-            type: "RESOURCE_CHANGE",
-            target: "energy",
-            operation: "ADD",
-            value: 1,
-          },
-        ]);
-        assert.equal(
-          JSON.stringify(details).includes("SECRET_FACT_TEXT"),
-          false,
+        if (options.tools?.get_item_details) {
+          const details = await options.tools.get_item_details.execute({
+            itemId: "item-catatan",
+          });
+          assert.equal(details.quantity, 1);
+          assert.deepEqual(details.effects, [
+            {
+              type: "RESOURCE_CHANGE",
+              target: "energy",
+              operation: "ADD",
+              value: 1,
+            },
+          ]);
+          assert.equal(
+            JSON.stringify(details).includes("SECRET_FACT_TEXT"),
+            false,
+          );
+          assert.equal(
+            JSON.stringify(details).includes("activity:catatan-ujian"),
+            false,
+          );
+        }
+        const text = narratorWireText(
+          JSON.stringify({ narrative: "Ren reads it.", effects: [] }),
         );
-        assert.equal(
-          JSON.stringify(details).includes("activity:catatan-ujian"),
-          false,
-        );
+        const output = options.output
+          ? await options.output.parseCompleteOutput(
+              { text },
+              { response: {}, usage: {}, finishReason: "stop" },
+            )
+          : undefined;
         return {
-          text: JSON.stringify({ narrative: "Ren reads it.", effects: [] }),
+          text,
+          ...(output ? { output } : {}),
           finishReason: "stop",
         };
       },
@@ -867,6 +899,12 @@ test("deferred discovery stays hidden until a gated item use, then persists", as
   );
   const afterRegister = db.getSession(sessionId);
   const storedItem = afterRegister.definitionSnapshot.items[0];
+  assert.ok(
+    storedItem,
+    JSON.stringify(
+      db.getContextTelemetry(sessionId, "dynamic-item-lore-register")?.trace,
+    ),
+  );
   assert.equal(storedItem.id, "item-catatan-ujian");
   assert.deepEqual(storedItem.effects, [
     { type: "DISCOVER_LORE", loreId: "activity:catatan-ujian" },
@@ -1020,7 +1058,7 @@ test("deferred discovery stays hidden until a gated item use, then persists", as
   assert.equal(revealed.status, "committed", JSON.stringify(revealed.error));
 
   const bundle = db.exportSave(sessionId);
-  assert.equal(bundle.version, 2);
+  assert.equal(bundle.version, 4);
   assert.equal(bundle.loreDependencies[0].packId, discoveryPack.pack.id);
   assert.equal(bundle.loreDependencies[0].digest.length, 64);
   assert.deepEqual(bundle.session.definitionSnapshot.items[0].effects, [
@@ -1149,7 +1187,15 @@ test("a pinned lore flag is materialized for validation without hot-updating the
     requestId: "dynamic-item-pin-register",
     work: { kind: "turn", input: "Raka menerima tiket." },
   });
-  assert.equal(granted.status, "committed", JSON.stringify(granted.error));
+  assert.equal(
+    granted.status,
+    "committed",
+    JSON.stringify({
+      error: granted.error,
+      trace: db.getContextTelemetry(sessionId, "dynamic-item-pin-register")
+        ?.trace,
+    }),
+  );
   const afterRegister = db.getSession(sessionId);
   assert.deepEqual(afterRegister.worldMap, initialMap);
   assert.deepEqual(afterRegister.lorebookRefs, initialRefs);

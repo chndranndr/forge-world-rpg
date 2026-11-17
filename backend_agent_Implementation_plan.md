@@ -346,3 +346,13 @@ Referensi dicek saat riset 1 Oktober 2026; API konkret mengikuti versi dependenc
 - [Node SQLite](https://nodejs.org/api/sqlite.html): API dan history status stabilitas; cek dokumentasi versi Node terpasang, bukan hanya latest.
 - [Gemini token counting](https://ai.google.dev/api/tokens): prompt, system instructions dan function declarations ikut context.
 - [Gemini caching](https://ai.google.dev/gemini-api/docs/caching) dan [OpenRouter caching](https://openrouter.ai/docs/guides/best-practices/prompt-caching): diskon biaya bergantung model/provider/cache hit.
+
+## 13. Pembaruan status Issue #1 (November 2026)
+
+Dokumen §1–§12 di atas mencatat rencana awal backend (1–12 Oktober 2026) dan dipertahankan untuk rujukan historis. Untuk peta pemulihan, gap, dan status terkini per fase terhadap [Issue #1](https://github.com/chndranndr/forge-world-rpg/issues/1), ikuti [Issue 1 recovery plan](docs/issue-1-recovery/overview.md) dan [Phase 0–3 execution plan](docs/issue-1-recovery/phase-0-3-execution.md).
+
+Ringkasan kondisi implementasi saat ini:
+
+- **Schema SQLite & migrasi (`server/db.ts`):** `SCHEMA_VERSION = 12` dengan jalur migrasi dari versi `0..11` di `#migrate()`, mencakup `session_start_requests` & `session_start_results` (v10–v11), `quest_memory_notes` (v8/v11), dan `world_events` (v12). Pembukaan database yang lebih baru dari `SCHEMA_VERSION` ditolak (`SCHEMA_VERSION`); tidak ada downgrade schema otomatis setelah migrasi ke v12, sehingga pemulihan ke versi lama memerlukan backup SQLite sebelum upgrade atau restore bertahap lewat `GameDatabase.restoreFrom()`.
+- **Format portabel (`shared/types.ts`, `shared/validation.ts`, `shared/template.ts`, `shared/lore.ts`):** `fworld-save` mendukung v1, v2 (lore dependencies), v3 (quest snapshot & records), dan v4 (`worldEvents` dengan coverage `legacy-incomplete`); `fworld-template` tetap v1; `fworld-lorebook` tetap v1.
+- **Status Phase 0–3:** Lihat rincian bukti dan gate terbuka di [Phase 0](docs/issue-1-recovery/phase-0.md), [Phase 1](docs/issue-1-recovery/phase-1.md), [Phase 2](docs/issue-1-recovery/phase-2.md), [Phase 3](docs/issue-1-recovery/phase-3.md), dan [Testing](docs/issue-1-recovery/testing.md). Phase 4–8 tetap pending sesuai dokumen pemulihan masing-masing.

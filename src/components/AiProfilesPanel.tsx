@@ -6,7 +6,7 @@ import {
   testAiConnection,
   updateAiProfile,
 } from "../api";
-import { DEFAULT_MODELS } from "../llm";
+import { DEFAULT_MODELS } from "../ai-defaults";
 import type { AiProfile, AiProfileInput } from "../../shared/ai-profile";
 import {
   DEFAULT_NARRATOR_SYSTEM_PROMPT,

@@ -4,6 +4,36 @@ import { dirname, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
 import { buildInitialState } from "../shared/engine.js";
 import {
+  createQuestReferenceIndex,
+  createQuestRuntimeContext,
+  createQuestSessionState,
+  parseQuestEventRecord,
+  parseQuestOutboxEntry,
+  parseQuestSessionState,
+  type QuestEventRecord,
+  type QuestOutboxEntry,
+  type QuestPortableEvent,
+  type QuestReferenceIndex,
+  type QuestSessionState,
+} from "../shared/quest-domain.js";
+import {
+  hasUnanchoredFactWitness,
+  replayQuestRun,
+} from "../shared/quest-run-replay.js";
+import {
+  parsePortableWorldEvents,
+  type CommittedWorldEvent,
+} from "../shared/world-events.js";
+
+import {
+  appendQuestRecords,
+  ensureQuestStorage,
+  exportQuestRecords,
+  importQuestRecords,
+  searchQuestMemoryNotes,
+  type AppendQuestRecordsInput,
+} from "./quest-storage.js";
+import {
   parseLorebookPack,
   LorebookValidationError,
   MAX_LOREBOOK_BYTES,
@@ -12,6 +42,8 @@ import { exportTemplate, parseTemplate } from "../shared/template.js";
 import { parseWorldMap, resolveLocation } from "../shared/world.js";
 import {
   createExportBundle,
+  openingAnchorsQuestReplay,
+  initialStateAnchorsQuestReplay,
   hasDangerousKeysDeep,
   pickGameDefinition,
   validateDefinition,
@@ -19,12 +51,15 @@ import {
   validateExportBundle,
   validatePlayability,
   validateSessionSnapshot,
+  deriveQuestMemoryNotes,
 } from "../shared/validation.js";
 import {
   type AgentTrace,
   type AgentTraceCacheReason,
+  type AgentTraceClassification,
   type AgentTraceEvent,
   type AgentTraceFinishReason,
+  type AgentTraceOutputMode,
   type AiConfig,
   PLAYER_ID,
   type ContextTelemetry,
@@ -40,6 +75,9 @@ import {
   type LorePackHeader,
   type Message,
   type NpcDefinition,
+  type QuestReplayEvidence,
+  type QuestMemoryNote,
+  type PortableQuestSave,
   type SessionState,
   type StorySummary,
   type WorldLocation,
@@ -55,7 +93,7 @@ import {
 
 export { ImportError } from "../shared/validation.js";
 
-const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 12;
 const DOCUMENT_LIMIT = 2 * 1024 * 1024;
 const TRANSFER_LIMIT = 32 * 1024 * 1024;
 const ID_LIMIT = 256;
@@ -67,7 +105,13 @@ const SUMMARY_EXCERPT_BYTES = 280;
 const SUMMARY_IDLE_RETRY_MS = 30_000;
 const ROLES = new Set(["PLAYER", "NPC", "NARRATOR", "SYSTEM_EVENT"]);
 const RUN_STATUSES = new Set(["running", "committed", "failed", "interrupted"]);
-const AI_KINDS = new Set(["turn", "opening", "choices", "connection_test"]);
+const AI_KINDS = new Set([
+  "turn",
+  "opening",
+  "choices",
+  "connection_test",
+  "world_seed",
+]);
 const AI_STATUSES = new Set(["running", "succeeded", "failed", "unknown"]);
 const MESSAGE_AUDIENCE_SCOPE = `(
   m.visibility = 'public' OR (
@@ -123,6 +167,7 @@ export interface SessionStartResult {
   session: VersionedValue<GameSession>;
 }
 export interface StartSessionForDefinitionInput {
+  requestId?: string;
   definition: unknown;
   expectedGameRevision?: number;
   sessionId?: string;
@@ -131,6 +176,7 @@ export interface StartSessionForDefinitionInput {
   name?: unknown;
 }
 export interface StartSavedSessionInput {
+  requestId?: string;
   gameId: string;
   expectedGameRevision: number;
   name?: unknown;
@@ -202,7 +248,7 @@ export interface AiRequestRecord {
   id: string;
   sessionId: string | null;
   requestId: string | null;
-  kind: "turn" | "opening" | "choices" | "connection_test";
+  kind: "turn" | "opening" | "choices" | "connection_test" | "world_seed";
   attempt: number;
   provider: AiConfig["provider"];
   model: string;
@@ -245,6 +291,15 @@ export type MemoryResult =
       createdAt: string;
     }
   | {
+      kind: "quest";
+      id: string;
+      excerpt: string;
+      visibility: "public" | "private";
+      knownBy: string[];
+      sequence: number;
+      createdAt: string;
+    }
+  | {
       kind: "message";
       id: string;
       turnId: string;
@@ -284,6 +339,24 @@ export interface RunCommit {
   messages: unknown[];
   result: unknown;
   definitionSnapshot?: unknown;
+  worldItemId?: string;
+  quest?: RunQuestCommit;
+}
+
+/**
+ * Server-internal deterministic reducer output. Storage validates the ordinary
+ * gameplay checkpoint and replays each event with its once-only outbox.
+ * Never populate from untrusted narrator or player assertions.
+ */
+export interface RunQuestCommit {
+  snapshot: unknown;
+  actionState: unknown;
+  actor: string;
+  visibility: "public" | "private";
+  knownBy: string[];
+  occurredAt: string;
+  eventRecords: QuestEventRecord[];
+  outboxRecords: QuestOutboxEntry[];
 }
 
 export interface RunCommitResult {
@@ -349,6 +422,115 @@ function canonicalJson(value: unknown): string {
   const text = JSON.stringify(value);
   if (text === undefined) throw new ValidationError("Nilai JSON tidak valid.");
   return text;
+}
+
+function portableQuestSave(
+  session: GameSession,
+  snapshot: QuestSessionState,
+  records: PortableQuestSave["records"],
+  evidence: readonly QuestReplayEvidence[],
+  worldEvents: readonly CommittedWorldEvent[] = [],
+): PortableQuestSave {
+  const evidenceByRun = new Map(evidence.map((entry) => [entry.runId, entry]));
+  const orderedEvidence = [...evidence].sort(
+    (left, right) =>
+      (left.version === 1
+        ? left.evaluationStates[0].sequence
+        : left.firstSequence) -
+      (right.version === 1
+        ? right.evaluationStates[0].sequence
+        : right.firstSequence),
+  );
+  const eventRunIds = new Set(records.events.map((entry) => entry.runId));
+  const latestEvidence = evidence.at(-1);
+  let latestReplay: ReturnType<typeof replayQuestRun> | undefined;
+  if (latestEvidence?.version === 2) {
+    const events = records.events.filter(
+      (entry) => entry.runId === latestEvidence.runId,
+    );
+    const eventIds = new Set(
+      events.map(({ eventRecord }) => eventRecord.eventId),
+    );
+    latestReplay = replayQuestRun({
+      sessionId: session.id,
+      game: latestEvidence.definitionSnapshot,
+      ...(latestEvidence.definitionSnapshot.worldMap === undefined
+        ? {}
+        : { worldMap: latestEvidence.definitionSnapshot.worldMap }),
+      beforeSnapshot: latestEvidence.beforeSnapshot,
+      actionState: latestEvidence.actionState,
+      knownFactIds: evidence.flatMap((entry) =>
+        (entry.version === 1
+          ? entry.evaluationStates.map(({ state }) => state)
+          : [
+              entry.actionState,
+              ...(entry.preActionState ? [entry.preActionState] : []),
+            ]
+        ).flatMap((state) => state.facts.map(({ id }) => id)),
+      ),
+      events,
+      outboxRecords: records.outboxRecords.filter((entry) =>
+        eventIds.has(entry.eventId),
+      ),
+    });
+  }
+  const complete =
+    records.events.length > 0 &&
+    !hasUnanchoredFactWitness(evidence) &&
+    orderedEvidence.every((entry, index) =>
+      index === 0
+        ? initialStateAnchorsQuestReplay(entry) ||
+          openingAnchorsQuestReplay(entry, worldEvents)
+        : entry.version === 2 &&
+          entry.preActionState !== undefined &&
+          entry.revision === orderedEvidence[index - 1].revision + 1,
+    ) &&
+    evidenceByRun.size === eventRunIds.size &&
+    [...eventRunIds].every(
+      (runId) => evidenceByRun.get(runId)?.version === 2,
+    ) &&
+    latestReplay !== undefined &&
+    latestReplay.snapshot.lastSequence === snapshot.lastSequence &&
+    canonicalJson(latestReplay.snapshot) === canonicalJson(snapshot) &&
+    canonicalJson(latestReplay.state) === canonicalJson(session.state);
+  const stateEvents = records.events.filter(
+    (entry) => entry.eventRecord.type === "state_committed",
+  );
+  const lifecycleComplete =
+    stateEvents.length > 0 &&
+    [...eventRunIds].every(
+      (runId) => evidenceByRun.get(runId)?.version === 2,
+    ) &&
+    stateEvents.every(
+      (entry) =>
+        entry.eventRecord.type === "state_committed" &&
+        entry.eventRecord.npcLifecycleCoverage === "complete" &&
+        evidenceByRun.get(entry.runId)?.version === 2,
+    );
+  const definitionSnapshots: GameDefinition[] = [];
+  const definitionIndexes = new Map<string, number>();
+  const replayEvidence: PortableQuestSave["replayEvidence"] = evidence.map(
+    (entry) => {
+      const { definitionSnapshot, ...portableEntry } = entry;
+      const key = canonicalJson(definitionSnapshot);
+      let definitionIndex = definitionIndexes.get(key);
+      if (definitionIndex === undefined) {
+        definitionIndex = definitionSnapshots.length;
+        definitionIndexes.set(key, definitionIndex);
+        definitionSnapshots.push(definitionSnapshot);
+      }
+      return { ...portableEntry, definitionIndex };
+    },
+  );
+  return {
+    version: 5,
+    snapshot,
+    records,
+    replayCoverage: complete ? "complete" : "legacy-incomplete",
+    npcLifecycleCoverage: lifecycleComplete ? "complete" : "legacy-incomplete",
+    definitionSnapshots,
+    replayEvidence,
+  };
 }
 function validateStoredTemplate(raw: unknown): GameTemplateBundle {
   if (
@@ -483,18 +665,77 @@ const TRACE_CACHE_REASONS: Record<string, true> = {
   busy: true,
 };
 
+const TRACE_OUTPUT_MODES: Record<string, true> = {
+  structured: true,
+  legacy: true,
+  legacy_fallback: true,
+};
+
+const TRACE_CLASSIFICATIONS: Record<string, true> = {
+  schema_invalid: true,
+  json_syntax_invalid: true,
+  response_schema_invalid: true,
+  tool_input_invalid: true,
+  tool_name_unknown: true,
+  tool_arguments_invalid: true,
+  tool_unavailable: true,
+  effect_id_invalid: true,
+  domain_rejected: true,
+  content_filtered: true,
+  output_truncated: true,
+  timeout: true,
+  provider_incompatible: true,
+  provider_error: true,
+};
+
 const TRACE_EVENT_FIELDS: Record<string, string[]> = {
-  model: ["kind", "elapsedMs", "attempt", "phase", "status", "finishReason"],
-  tool: ["kind", "elapsedMs", "name", "status", "resultChars", "reason"],
-  validation: ["kind", "elapsedMs", "status", "reason", "textChars"],
+  model: [
+    "kind",
+    "elapsedMs",
+    "attempt",
+    "phase",
+    "status",
+    "finishReason",
+    "outputMode",
+    "classification",
+  ],
+  tool: [
+    "kind",
+    "elapsedMs",
+    "name",
+    "status",
+    "resultChars",
+    "reason",
+    "classification",
+  ],
+  validation: [
+    "kind",
+    "elapsedMs",
+    "status",
+    "reason",
+    "textChars",
+    "attempt",
+    "classification",
+  ],
   repair: ["kind", "elapsedMs"],
+  outcome: [
+    "kind",
+    "elapsedMs",
+    "status",
+    "classification",
+    "attempt",
+    "outputMode",
+  ],
   cache: ["kind", "elapsedMs", "operation", "status", "reason", "tokenCount"],
 };
 
-// Traces written before validation reasons were captured must stay readable.
+// Traces written before validation reasons, response attempt numbers,
+// structured output modes and failure classifications were captured must stay
+// readable.
 const TRACE_OPTIONAL_EVENT_FIELDS: Record<string, string[]> = {
-  tool: ["reason"],
-  validation: ["reason", "textChars"],
+  model: ["outputMode", "classification"],
+  tool: ["reason", "classification"],
+  validation: ["reason", "textChars", "attempt", "classification"],
 };
 
 function credentialLike(value: string): boolean {
@@ -514,10 +755,41 @@ function traceCount(value: unknown, label: string, max = 10_000_000): number {
   return Number(value);
 }
 
+// Returns undefined for absent fields so old traces keep their exact shape and
+// callers can tell "not recorded" apart from "no failure classification".
+function traceClassification(
+  value: unknown,
+  label: string,
+): AgentTraceClassification | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (
+    typeof value !== "string" ||
+    !Object.hasOwn(TRACE_CLASSIFICATIONS, value)
+  ) {
+    throw new ValidationError(`${label} tidak valid.`);
+  }
+  return value as AgentTraceClassification;
+}
+
+function traceOutputMode(
+  value: unknown,
+  label: string,
+): AgentTraceOutputMode | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value !== "string" || !Object.hasOwn(TRACE_OUTPUT_MODES, value)) {
+    throw new ValidationError(`${label} tidak valid.`);
+  }
+  return value as AgentTraceOutputMode;
+}
+
 function validateAgentTrace(raw: unknown): AgentTrace | undefined {
   if (
     !isObject(raw) ||
-    Object.keys(raw).some((key) => !["events", "dropped"].includes(key)) ||
+    Object.keys(raw).some(
+      (key) => !["events", "dropped", "version"].includes(key),
+    ) ||
     !Object.hasOwn(raw, "events") ||
     !Object.hasOwn(raw, "dropped") ||
     !Array.isArray(raw.events) ||
@@ -525,8 +797,12 @@ function validateAgentTrace(raw: unknown): AgentTrace | undefined {
   ) {
     throw new ValidationError("Context trace tidak valid.");
   }
+  if (raw.version !== undefined && raw.version !== 1) {
+    throw new ValidationError("Context trace version tidak valid.");
+  }
   const dropped = traceCount(raw.dropped, "trace.dropped", 1_000_000);
   const events: AgentTraceEvent[] = [];
+  let outcomeEvents = 0;
   for (const rawEvent of raw.events) {
     if (!isObject(rawEvent) || typeof rawEvent.kind !== "string") {
       throw new ValidationError("Context trace event tidak valid.");
@@ -549,6 +825,14 @@ function validateAgentTrace(raw: unknown): AgentTrace | undefined {
     );
     if (rawEvent.kind === "model") {
       const attempt = traceCount(rawEvent.attempt, "trace.attempt", 1_000_000);
+      const outputMode = traceOutputMode(
+        rawEvent.outputMode,
+        "trace.outputMode",
+      );
+      const classification = traceClassification(
+        rawEvent.classification,
+        "trace.classification",
+      );
       if (
         attempt < 1 ||
         (rawEvent.phase !== "initial" && rawEvent.phase !== "repair") ||
@@ -568,9 +852,15 @@ function validateAgentTrace(raw: unknown): AgentTrace | undefined {
         phase: rawEvent.phase,
         status: rawEvent.status,
         finishReason: rawEvent.finishReason as AgentTraceFinishReason | null,
+        ...(outputMode === undefined ? {} : { outputMode }),
+        ...(classification === undefined ? {} : { classification }),
       });
     } else if (rawEvent.kind === "tool") {
       const reason = rawEvent.reason ?? null;
+      const classification = traceClassification(
+        rawEvent.classification,
+        "trace.classification",
+      );
       if (
         typeof rawEvent.name !== "string" ||
         !/^[A-Za-z0-9_.:-]{1,64}$/.test(rawEvent.name) ||
@@ -593,11 +883,21 @@ function validateAgentTrace(raw: unknown): AgentTrace | undefined {
             ? null
             : traceCount(rawEvent.resultChars, "trace.resultChars"),
         reason: reason as string | null,
+        ...(classification === undefined ? {} : { classification }),
       });
     } else if (rawEvent.kind === "validation") {
       const reason = rawEvent.reason ?? null;
+      const classification = traceClassification(
+        rawEvent.classification,
+        "trace.classification",
+      );
+      const attempt =
+        rawEvent.attempt === undefined
+          ? undefined
+          : traceCount(rawEvent.attempt, "trace.attempt", 1_000_000);
       if (
         (rawEvent.status !== "accepted" && rawEvent.status !== "rejected") ||
+        (attempt !== undefined && attempt < 1) ||
         (reason !== null &&
           (typeof reason !== "string" ||
             reason.length > 400 ||
@@ -614,9 +914,45 @@ function validateAgentTrace(raw: unknown): AgentTrace | undefined {
           rawEvent.textChars === undefined
             ? 0
             : traceCount(rawEvent.textChars, "trace.textChars"),
+        ...(attempt === undefined ? {} : { attempt }),
+        ...(classification === undefined ? {} : { classification }),
       });
     } else if (rawEvent.kind === "repair") {
       events.push({ kind: "repair", elapsedMs });
+    } else if (rawEvent.kind === "outcome") {
+      // A failed run keeps classification null when the failure happened
+      // outside the instrumented categories (for example a local context
+      // rejection or a persistence callback). Those stay unknown instead of
+      // being relabelled as provider_error.
+      const attempt =
+        rawEvent.attempt === null
+          ? null
+          : traceCount(rawEvent.attempt, "trace.attempt", 1_000_000);
+      const classification = traceClassification(
+        rawEvent.classification,
+        "trace.classification",
+      );
+      const outputMode = traceOutputMode(
+        rawEvent.outputMode,
+        "trace.outputMode",
+      );
+      if (
+        (rawEvent.status !== "accepted" && rawEvent.status !== "failed") ||
+        classification === undefined ||
+        outputMode === undefined ||
+        (attempt !== null && attempt < 1)
+      ) {
+        throw new ValidationError("Context trace event tidak valid.");
+      }
+      events.push({
+        kind: "outcome",
+        elapsedMs,
+        status: rawEvent.status,
+        classification,
+        attempt,
+        outputMode,
+      });
+      outcomeEvents += 1;
     } else {
       if (
         (rawEvent.operation !== "create" &&
@@ -643,8 +979,11 @@ function validateAgentTrace(raw: unknown): AgentTrace | undefined {
       });
     }
   }
+  if (outcomeEvents > 1) {
+    throw new ValidationError("Context trace hanya boleh memuat satu outcome.");
+  }
   if (events.length === 0 && dropped === 0) return undefined;
-  return { events, dropped };
+  return { events, dropped, ...(raw.version === 1 ? { version: 1 } : {}) };
 }
 
 function validateContextTelemetry(raw: unknown): ContextTelemetry {
@@ -1123,11 +1462,13 @@ function readRun(row: SqlRow): RunRecord {
 
 function readAiRequest(row: SqlRow): AiRequestRecord {
   const provider = String(row.provider);
+  const kind = String(row.kind);
   const status = String(row.status) as AiRequestRecord["status"];
   if (
     (provider !== "gemini" &&
       provider !== "openrouter" &&
       provider !== "custom") ||
+    !AI_KINDS.has(kind) ||
     !AI_STATUSES.has(status)
   ) {
     throw new CorruptDatabaseError("Ledger AI rusak.");
@@ -1136,7 +1477,7 @@ function readAiRequest(row: SqlRow): AiRequestRecord {
     id: String(row.id),
     sessionId: row.session_id === null ? null : String(row.session_id),
     requestId: row.request_id === null ? null : String(row.request_id),
-    kind: String(row.kind) as AiRequestRecord["kind"],
+    kind: kind as AiRequestRecord["kind"],
     attempt: Number(row.attempt),
     provider,
     model: String(row.model),
@@ -1308,6 +1649,450 @@ function makeTopicFtsQuery(
     : "";
 }
 
+function initialQuestSessionState(session: GameSession): QuestSessionState {
+  const context = createQuestRuntimeContext({
+    sessionId: session.id,
+    sequence: 0,
+    turnCount: 0,
+    game: session.definitionSnapshot,
+    state: session.state,
+  });
+  return createQuestSessionState({
+    sessionId: session.id,
+    catalog: session.definitionSnapshot.questCatalog ?? {
+      version: 1,
+      revision: 1,
+      quests: [],
+    },
+    context,
+  });
+}
+function parseQuestSnapshotForSession(
+  raw: unknown,
+  session: Pick<GameSession, "id" | "definitionSnapshot" | "state">,
+  references = createQuestReferenceIndex(
+    session.definitionSnapshot,
+    session.state,
+  ),
+): QuestSessionState {
+  const snapshot = parseQuestSessionState(raw, references);
+  if (snapshot.sessionId !== session.id) {
+    throw new ValidationError("Quest snapshot belongs to a different session.");
+  }
+  return snapshot;
+}
+
+function questReferencesForSession(
+  session: Pick<GameSession, "definitionSnapshot" | "state">,
+  snapshot: QuestSessionState,
+): QuestReferenceIndex {
+  return createQuestReferenceIndex(
+    session.definitionSnapshot,
+    session.state,
+    snapshot.definitions.map((definition) => definition.id),
+  );
+}
+
+function questReferencesForStates(
+  session: Pick<GameSession, "definitionSnapshot" | "state">,
+  snapshot: QuestSessionState,
+  states: readonly SessionState[],
+  questIds = snapshot.definitions.map((definition) => definition.id),
+): QuestReferenceIndex {
+  const indexes = [session.state, ...states].map((state) =>
+    createQuestReferenceIndex(session.definitionSnapshot, state, questIds),
+  );
+  return {
+    npcIds: [...new Set(indexes.flatMap((index) => index.npcIds))],
+    itemIds: [...new Set(indexes.flatMap((index) => index.itemIds))],
+    attributeIds: [...new Set(indexes.flatMap((index) => index.attributeIds))],
+    resourceIds: [...new Set(indexes.flatMap((index) => index.resourceIds))],
+    relationshipIds: [
+      ...new Set(indexes.flatMap((index) => index.relationshipIds)),
+    ],
+    locationIds: [...new Set(indexes.flatMap((index) => index.locationIds))],
+    factIds: [...new Set(indexes.flatMap((index) => index.factIds))],
+    flagIds: [...new Set(indexes.flatMap((index) => index.flagIds))],
+    questIds: [...new Set(indexes.flatMap((index) => index.questIds))],
+  };
+}
+
+function prepareQuestRunCommit(
+  raw: unknown,
+  session: GameSession,
+  previous: QuestSessionState,
+  preActionState: SessionState,
+  knownFactIds: readonly string[],
+  messages: readonly Message[],
+  runId: string,
+  revision: number,
+): {
+  snapshot: QuestSessionState;
+  references: QuestReferenceIndex;
+  appendInput: AppendQuestRecordsInput;
+  replayEvidence?: QuestReplayEvidence;
+  replayJson: string;
+} {
+  assertNoDangerousKeys(raw);
+  const value: unknown = JSON.parse(jsonText(raw, TRANSFER_LIMIT));
+  if (
+    !isObject(value) ||
+    Object.keys(value).some(
+      (key) =>
+        ![
+          "snapshot",
+          "actor",
+          "visibility",
+          "knownBy",
+          "occurredAt",
+          "eventRecords",
+          "outboxRecords",
+          "actionState",
+        ].includes(key),
+    ) ||
+    !Array.isArray(value.eventRecords) ||
+    !Array.isArray(value.outboxRecords) ||
+    !isObject(value.actionState) ||
+    Object.keys(value.actionState).some(
+      (key) =>
+        ![
+          "attributes",
+          "resources",
+          "inventory",
+          "relationships",
+          "facts",
+          "world",
+        ].includes(key),
+    ) ||
+    Object.keys(value.actionState).length !== 6
+  ) {
+    throw new ValidationError("Quest commit payload is invalid.");
+  }
+  const actor = value.actor;
+  assertId(actor, "quest.actor");
+  const visibility = value.visibility;
+  if (visibility !== "public" && visibility !== "private") {
+    throw new ValidationError("Quest commit visibility is invalid.");
+  }
+  const occurredAt = value.occurredAt;
+  if (typeof occurredAt !== "string") {
+    throw new ValidationError("Quest commit timestamp is invalid.");
+  }
+  const knownByRaw = value.knownBy;
+  if (!Array.isArray(knownByRaw)) {
+    throw new ValidationError("Quest commit knownBy is invalid.");
+  }
+  const validatedKnownBy: string[] = [];
+  for (const entry of knownByRaw) {
+    assertId(entry, "quest.knownBy");
+    validatedKnownBy.push(entry);
+  }
+
+  const effectiveDefinition = pickGameDefinition({
+    ...session.definitionSnapshot,
+    ...(session.worldMap === undefined ? {} : { worldMap: session.worldMap }),
+  });
+  const effectiveSession = {
+    ...session,
+    definitionSnapshot: effectiveDefinition,
+    worldMap: effectiveDefinition.worldMap,
+  };
+  try {
+    const actionState = validateSessionSnapshot({
+      game: effectiveDefinition,
+      session: {
+        ...effectiveSession,
+        state: value.actionState as unknown as SessionState,
+        nextSequence: 0,
+        lorebookRefs: effectiveDefinition.lorebookRefs,
+      },
+      messages: [],
+    }).session.state;
+    const rawSequences = value.eventRecords.map((entry) => {
+      if (
+        !isObject(entry) ||
+        typeof entry.sequence !== "number" ||
+        !Number.isSafeInteger(entry.sequence) ||
+        entry.sequence < 1
+      ) {
+        throw new ValidationError("Quest event sequence is invalid.");
+      }
+      return entry.sequence;
+    });
+    const sortedSequences = [...rawSequences].sort((a, b) => a - b);
+    if (new Set(sortedSequences).size !== sortedSequences.length) {
+      throw new ValidationError("Quest event sequence is duplicated.");
+    }
+    const rawSnapshot = isObject(value.snapshot) ? value.snapshot : {};
+    const questIds = Array.isArray(rawSnapshot.definitions)
+      ? rawSnapshot.definitions.flatMap((entry) =>
+          isObject(entry) && typeof entry.id === "string" ? [entry.id] : [],
+        )
+      : [];
+    const references = questReferencesForStates(
+      effectiveSession,
+      previous,
+      [actionState, preActionState],
+      questIds,
+    );
+    references.factIds = [...new Set([...references.factIds, ...knownFactIds])];
+    const snapshot = parseQuestSnapshotForSession(
+      value.snapshot,
+      effectiveSession,
+      references,
+    );
+    const eventRecords = value.eventRecords.map((entry) =>
+      parseQuestEventRecord(entry, references),
+    );
+    const orderedEvents = [...eventRecords].sort(
+      (left, right) => left.sequence - right.sequence,
+    );
+    const outboxRecords = value.outboxRecords.map((entry) =>
+      parseQuestOutboxEntry(entry, references),
+    );
+
+    const previousSequence = previous.lastSequence;
+    const eventIds = new Set<string>();
+    const sequences = new Set<number>();
+    let turnCount = previous.turnCount;
+    for (const [index, event] of orderedEvents.entries()) {
+      if (
+        eventIds.has(event.eventId) ||
+        sequences.has(event.sequence) ||
+        event.sequence !== previousSequence + index + 1 ||
+        event.turnCount < turnCount ||
+        event.turnCount > turnCount + 1
+      ) {
+        throw new ValidationError("Quest event sequence is not contiguous.");
+      }
+      eventIds.add(event.eventId);
+      sequences.add(event.sequence);
+      turnCount = event.turnCount;
+    }
+    const outboxIds = new Set<string>();
+    const eventById = new Map(
+      orderedEvents.map((event) => [event.eventId, event]),
+    );
+    const incomingMessages = new Map(
+      messages.map((message) => [message.id, message]),
+    );
+    const playerOnly =
+      visibility === "private" &&
+      canonicalJson([...validatedKnownBy].sort()) ===
+        canonicalJson([PLAYER_ID]);
+    const requirePlayerMessage = (
+      messageId: string | undefined,
+      eventId: string,
+    ) => {
+      const message =
+        messageId === undefined ? undefined : incomingMessages.get(messageId);
+      if (
+        !message ||
+        message.sessionId !== session.id ||
+        message.role !== "PLAYER" ||
+        message.visibility !== "private"
+      ) {
+        throw new ValidationError(
+          `Quest event ${eventId} must link a private PLAYER message in this commit.`,
+        );
+      }
+    };
+    const lifecycleEffectIndexes = new Set<string>();
+    for (const event of orderedEvents) {
+      if (event.type === "state_committed") {
+        if (event.playerMessageId !== undefined)
+          requirePlayerMessage(event.playerMessageId, event.eventId);
+        if (event.npcLifecycleCoverage === "complete" && !playerOnly) {
+          throw new ValidationError(
+            `Quest state event ${event.eventId} is not private to the player.`,
+          );
+        }
+        continue;
+      }
+      if (event.type === "npc_lifecycle_changed") {
+        const parent = eventById.get(event.parentEventId);
+        if (
+          parent?.type !== "state_committed" ||
+          parent.sequence >= event.sequence ||
+          parent.turnCount !== event.turnCount ||
+          parent.npcLifecycleCoverage !== "complete" ||
+          parent.playerMessageId === undefined
+        ) {
+          throw new ValidationError(
+            `Lifecycle event ${event.eventId} has no preceding covered state event.`,
+          );
+        }
+        requirePlayerMessage(parent.playerMessageId, event.eventId);
+        const key = `${event.parentEventId}\\u0000${event.effectIndex}`;
+        if (lifecycleEffectIndexes.has(key)) {
+          throw new ValidationError(
+            "Lifecycle effect indexes are duplicated for a parent event.",
+          );
+        }
+        lifecycleEffectIndexes.add(key);
+        if (!playerOnly) {
+          throw new ValidationError(
+            `Lifecycle event ${event.eventId} is not private to the player.`,
+          );
+        }
+        continue;
+      }
+      if (event.type === "proposal") {
+        const provenance = event.definition.provenance;
+        if (
+          provenance.kind !== "proposal" ||
+          provenance.actionEventId === undefined
+        ) {
+          throw new ValidationError(
+            `Proposal event ${event.eventId} lacks same-run action provenance.`,
+          );
+        }
+        const parent = eventById.get(provenance.actionEventId);
+        if (
+          parent?.type !== "state_committed" ||
+          parent.sequence >= event.sequence ||
+          parent.turnCount !== event.turnCount ||
+          parent.playerMessageId === undefined
+        ) {
+          throw new ValidationError(
+            `Proposal event ${event.eventId} has no preceding action event.`,
+          );
+        }
+        requirePlayerMessage(parent.playerMessageId, event.eventId);
+        if (!playerOnly) {
+          throw new ValidationError(
+            `Proposal event ${event.eventId} is not private to the player.`,
+          );
+        }
+      }
+    }
+    for (const entry of outboxRecords) {
+      const event = eventById.get(entry.eventId);
+      if (
+        outboxIds.has(entry.id) ||
+        !event ||
+        event.sequence !== entry.sequence
+      ) {
+        throw new ValidationError(
+          "Quest outbox does not match its event batch.",
+        );
+      }
+      outboxIds.add(entry.id);
+    }
+    const actionEventIds = [
+      ...new Set(
+        orderedEvents.flatMap((event) =>
+          event.type === "proposal" &&
+          event.definition.provenance.kind === "proposal" &&
+          event.definition.provenance.actionEventId !== undefined
+            ? [event.definition.provenance.actionEventId]
+            : [],
+        ),
+      ),
+    ];
+    if (actionEventIds.length > 1) {
+      throw new ValidationError(
+        "Quest proposals in one run must share the same action event.",
+      );
+    }
+    const actionEvent =
+      actionEventIds.length > 0
+        ? eventById.get(actionEventIds[0])
+        : orderedEvents.find(
+            (event) =>
+              event.type === "state_committed" &&
+              event.playerMessageId !== undefined,
+          );
+    const actionMessageId =
+      actionEvent?.type === "state_committed"
+        ? actionEvent.playerMessageId
+        : undefined;
+    const replayEvents = orderedEvents.map<QuestPortableEvent>((event) => ({
+      eventRecord: event,
+      runId,
+      revision,
+      actor,
+      visibility,
+      knownBy: validatedKnownBy,
+      occurredAt,
+    }));
+    const replayed = orderedEvents.length
+      ? replayQuestRun({
+          sessionId: session.id,
+          game: effectiveDefinition,
+          worldMap: effectiveDefinition.worldMap,
+          beforeSnapshot: previous,
+          actionState,
+          knownFactIds: references.factIds,
+          events: replayEvents,
+          outboxRecords,
+        })
+      : { snapshot: previous, state: actionState, steps: [] };
+    if (
+      snapshot.lastSequence !==
+        (orderedEvents.at(-1)?.sequence ?? previousSequence) ||
+      snapshot.turnCount !== turnCount ||
+      canonicalJson(replayed.snapshot) !== canonicalJson(snapshot) ||
+      canonicalJson(replayed.state) !== canonicalJson(effectiveSession.state)
+    ) {
+      throw new ValidationError(
+        "Quest replay does not match the committed quest and game states.",
+      );
+    }
+    const memoryNotes: QuestMemoryNote[] = replayed.steps.flatMap(
+      ({ stored, before, after }) =>
+        deriveQuestMemoryNotes({
+          before,
+          after,
+          event: stored.eventRecord,
+          runId: stored.runId,
+          revision: stored.revision,
+          actor: stored.actor,
+          visibility: stored.visibility,
+          knownBy: stored.knownBy,
+          occurredAt: stored.occurredAt,
+        }),
+    );
+    return {
+      snapshot,
+      references,
+      appendInput: {
+        sessionId: session.id,
+        runId,
+        revision,
+        actor,
+        visibility,
+        knownBy: validatedKnownBy,
+        occurredAt,
+        eventRecords: orderedEvents,
+        memoryNotes,
+        outboxRecords,
+      },
+      ...(orderedEvents.length === 0
+        ? {}
+        : {
+            replayEvidence: {
+              version: 2,
+              runId,
+              revision,
+              firstSequence: orderedEvents[0].sequence,
+              beforeSnapshot: structuredClone(previous),
+              actionState,
+              preActionState: structuredClone(preActionState),
+              runMessageIds: messages.map(({ id }) => id),
+              ...(actionMessageId === undefined ? {} : { actionMessageId }),
+              definitionSnapshot: effectiveDefinition,
+            },
+          }),
+      replayJson: canonicalJson(value),
+    };
+  } catch (error) {
+    throw new ValidationError(
+      `Quest commit payload is invalid: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
 export class GameDatabase {
   readonly #db: DatabaseSync;
   readonly #path: string;
@@ -1355,9 +2140,7 @@ export class GameDatabase {
   #missingSchemaTables(version: number): string[] {
     const existing = new Set(
       this.#db
-        .prepare(
-          "SELECT name FROM sqlite_master WHERE type IN ('table','view')",
-        )
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
         .all()
         .map((row) => String(row.name)),
     );
@@ -1383,6 +2166,12 @@ export class GameDatabase {
       names.push("ai_credentials", "ai_profiles", "session_ai_bindings");
     }
     if (version >= 5) names.push("saved_templates");
+    if (version >= 6) names.push("quest_events", "quest_outbox");
+    if (version >= 7) names.push("quest_replay_evidence");
+    if (version >= 8) names.push("quest_memory_notes");
+    if (version >= 10) names.push("session_start_requests");
+    if (version >= 11) names.push("session_start_results");
+    if (version >= 12) names.push("world_events");
     return names.filter((name) => !existing.has(name));
   }
 
@@ -1411,7 +2200,10 @@ export class GameDatabase {
         revision INTEGER NOT NULL CHECK (revision > 0),
         updated_at TEXT NOT NULL,
         name TEXT,
-        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1))
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0,1)),
+        quest_state_json TEXT CHECK (
+          quest_state_json IS NULL OR json_valid(quest_state_json)
+        )
       ) STRICT;
       CREATE INDEX IF NOT EXISTS sessions_by_game
         ON sessions(game_id, updated_at DESC);
@@ -1453,6 +2245,9 @@ export class GameDatabase {
         status TEXT NOT NULL CHECK (status IN ('running','committed','failed','interrupted')),
         result_json TEXT CHECK (result_json IS NULL OR json_valid(result_json)),
         error_json TEXT CHECK (error_json IS NULL OR json_valid(error_json)),
+        quest_commit_json TEXT CHECK (
+          quest_commit_json IS NULL OR json_valid(quest_commit_json)
+        ),
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (session_id, request_id)
@@ -1463,7 +2258,7 @@ export class GameDatabase {
         id TEXT PRIMARY KEY NOT NULL,
         session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
         request_id TEXT,
-        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test')),
+        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed')),
         attempt INTEGER NOT NULL CHECK (attempt > 0),
         provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
         model TEXT NOT NULL,
@@ -1732,6 +2527,179 @@ export class GameDatabase {
       ) STRICT;
     `);
   }
+  #ensureV6Schema(): void {
+    const sessionColumns = this.#db
+      .prepare("PRAGMA table_info(sessions)")
+      .all();
+    if (!sessionColumns.some((column) => column.name === "quest_state_json")) {
+      this.#db.exec(
+        "ALTER TABLE sessions ADD COLUMN quest_state_json TEXT CHECK (quest_state_json IS NULL OR json_valid(quest_state_json))",
+      );
+    }
+    const turnColumns = this.#db.prepare("PRAGMA table_info(turns)").all();
+    if (!turnColumns.some((column) => column.name === "quest_commit_json")) {
+      this.#db.exec(
+        "ALTER TABLE turns ADD COLUMN quest_commit_json TEXT CHECK (quest_commit_json IS NULL OR json_valid(quest_commit_json))",
+      );
+    }
+    ensureQuestStorage(this.#db);
+  }
+  #ensureV7Schema(): void {
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS quest_replay_evidence (
+        session_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        first_sequence INTEGER NOT NULL CHECK (first_sequence > 0),
+        evidence_json TEXT NOT NULL CHECK (json_valid(evidence_json)),
+        PRIMARY KEY (session_id, run_id),
+        UNIQUE (session_id, first_sequence),
+        FOREIGN KEY (session_id, first_sequence)
+          REFERENCES quest_events(session_id, sequence) ON DELETE CASCADE
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS quest_replay_evidence_by_sequence
+        ON quest_replay_evidence(session_id, first_sequence);
+      CREATE TRIGGER IF NOT EXISTS quest_replay_evidence_no_update
+        BEFORE UPDATE ON quest_replay_evidence BEGIN
+          SELECT RAISE(ABORT, 'quest replay evidence is immutable');
+        END;
+      CREATE TRIGGER IF NOT EXISTS quest_replay_evidence_no_delete
+        BEFORE DELETE ON quest_replay_evidence
+        WHEN EXISTS (SELECT 1 FROM sessions WHERE id = OLD.session_id) BEGIN
+          SELECT RAISE(ABORT, 'quest replay evidence cannot be pruned');
+        END;
+    `);
+  }
+
+  #ensureV8Schema(): void {
+    ensureQuestStorage(this.#db);
+  }
+  #ensureV10Schema(): void {
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS session_start_requests (
+        request_id TEXT PRIMARY KEY NOT NULL,
+        fingerprint TEXT NOT NULL CHECK (length(fingerprint) = 64),
+        session_id TEXT NOT NULL
+      ) STRICT;
+    `);
+    this.#db.exec(`
+      CREATE TABLE IF NOT EXISTS session_start_results (
+        request_id TEXT PRIMARY KEY NOT NULL REFERENCES session_start_requests(request_id),
+        result_json TEXT
+      ) STRICT;
+      CREATE TRIGGER IF NOT EXISTS session_start_result_tombstone
+        BEFORE DELETE ON sessions BEGIN
+          UPDATE session_start_results SET result_json = NULL
+            WHERE request_id IN (SELECT request_id FROM session_start_requests WHERE session_id = OLD.id);
+        END;
+    `);
+  }
+  #backfillQuestMemoryNotes(): void {
+    const sessions = this.#db
+      .prepare(
+        `SELECT id FROM sessions
+         WHERE EXISTS (
+           SELECT 1 FROM quest_events WHERE quest_events.session_id = sessions.id
+         )`,
+      )
+      .all() as SqlRow[];
+    const insert = this.#db.prepare(`
+      INSERT INTO quest_memory_notes (session_id, id, event_id, sequence, note_json)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const row of sessions) {
+      const sessionId = String(row.id);
+      const session = this.getSession(sessionId);
+      if (!session) {
+        throw new CorruptDatabaseError(
+          `Quest memory migration cannot find session "${sessionId}".`,
+        );
+      }
+      const records = exportQuestRecords(this.#db, sessionId);
+      const evidenceRows = this.#db
+        .prepare(
+          `SELECT run_id, first_sequence, evidence_json
+           FROM quest_replay_evidence WHERE session_id = ? ORDER BY first_sequence`,
+        )
+        .all(sessionId) as SqlRow[];
+      const replayEvidence = evidenceRows.map((evidenceRow) => {
+        const evidence = parseJson<QuestReplayEvidence>(
+          String(evidenceRow.evidence_json),
+          "quest replay evidence",
+          TRANSFER_LIMIT,
+        );
+        const firstSequence =
+          evidence.version === 1
+            ? evidence.evaluationStates[0]?.sequence
+            : evidence.firstSequence;
+        if (
+          evidence.runId !== String(evidenceRow.run_id) ||
+          firstSequence !== Number(evidenceRow.first_sequence)
+        ) {
+          throw new CorruptDatabaseError(
+            "Quest replay evidence metadata does not match its stored row.",
+          );
+        }
+        return evidence;
+      });
+      const { memoryNotes: existingNotes } = records;
+      const refs = parseLoreRefs(
+        session.lorebookRefs ?? session.definitionSnapshot.lorebookRefs ?? [],
+      );
+      this.validateLoreBindings(refs, session.definitionSnapshot);
+      const dependencies: LoreDependency[] = refs.map((ref) => {
+        const pack = this.#packRow(ref);
+        if (!pack) {
+          throw new ConflictError(
+            `Lore dependency ${ref.packId}@${ref.version} belum dipasang.`,
+            "LORE_DEPENDENCY_MISSING",
+          );
+        }
+        return { ...ref, digest: String(pack.digest) };
+      });
+      const legacyQuest = portableQuestSave(
+        session,
+        this.getQuestSessionState(sessionId),
+        records,
+        replayEvidence,
+      );
+      const bundle = createExportBundle(
+        session,
+        this.#messages(sessionId),
+        now(),
+        dependencies,
+        legacyQuest,
+        { deriveMissingQuestMemoryNotes: true },
+      );
+      if (bundle.version !== 3) {
+        throw new CorruptDatabaseError(
+          "Quest memory migration did not retain a quest save.",
+        );
+      }
+      const expectedById = new Map(
+        bundle.quest.records.memoryNotes.map((note) => [note.id, note]),
+      );
+      for (const note of existingNotes) {
+        if (
+          canonicalJson(expectedById.get(note.id) ?? null) !==
+          canonicalJson(note)
+        ) {
+          throw new CorruptDatabaseError(
+            `Stored quest memory note ${note.id} does not match replay evidence.`,
+          );
+        }
+        expectedById.delete(note.id);
+      }
+      for (const note of expectedById.values()) {
+        insert.run(
+          sessionId,
+          note.id,
+          note.eventId,
+          note.sequence,
+          JSON.stringify(note),
+        );
+      }
+    }
+  }
 
   #ensureAiRequestProviderCheck(): void {
     const table = this.#db
@@ -1739,7 +2707,13 @@ export class GameDatabase {
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_requests'",
       )
       .get() as SqlRow | undefined;
-    if (!table || String(table.sql).includes("'custom'")) return;
+    if (
+      !table ||
+      (String(table.sql).includes("'custom'") &&
+        String(table.sql).includes("'world_seed'"))
+    ) {
+      return;
+    }
     this.#db.exec(`
       ALTER TABLE ai_requests RENAME TO ai_requests_schema_v2;
       DROP INDEX IF EXISTS ai_usage_by_session;
@@ -1749,7 +2723,7 @@ export class GameDatabase {
         id TEXT PRIMARY KEY NOT NULL,
         session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
         request_id TEXT,
-        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test')),
+        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed')),
         attempt INTEGER NOT NULL CHECK (attempt > 0),
         provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
         model TEXT NOT NULL,
@@ -1801,6 +2775,13 @@ export class GameDatabase {
       version !== 2 &&
       version !== 3 &&
       version !== 4 &&
+      version !== 5 &&
+      version !== 6 &&
+      version !== 7 &&
+      version !== 8 &&
+      version !== 9 &&
+      version !== 10 &&
+      version !== 11 &&
       version !== SCHEMA_VERSION
     ) {
       throw new DatabaseError(
@@ -1817,7 +2798,60 @@ export class GameDatabase {
       this.#ensureV3Schema();
       this.#ensureV4Schema();
       this.#ensureV5Schema();
+      this.#ensureV6Schema();
+      this.#ensureV7Schema();
+      this.#ensureV8Schema();
+      this.#ensureV10Schema();
+      this.#db.exec(`
+        CREATE TABLE IF NOT EXISTS world_events (
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          sequence INTEGER NOT NULL CHECK (sequence > 0),
+          event_id TEXT NOT NULL,
+          run_id TEXT NOT NULL,
+          event_json TEXT NOT NULL CHECK (json_valid(event_json)),
+          PRIMARY KEY (session_id, sequence),
+          UNIQUE (session_id, event_id),
+          UNIQUE (session_id, run_id)
+        ) STRICT;
+        CREATE TRIGGER IF NOT EXISTS world_events_no_update
+          BEFORE UPDATE ON world_events BEGIN
+            SELECT RAISE(ABORT, 'world events are immutable');
+          END;
+        CREATE TRIGGER IF NOT EXISTS world_events_no_delete
+          BEFORE DELETE ON world_events
+          WHEN EXISTS (SELECT 1 FROM sessions WHERE id = OLD.session_id) BEGIN
+            SELECT RAISE(ABORT, 'world events cannot be pruned');
+          END;
+      `);
       this.#ensureAiRequestProviderCheck();
+      const initializeQuestState = this.#db.prepare(
+        "UPDATE sessions SET quest_state_json = ? WHERE id = ? AND quest_state_json IS NULL",
+      );
+      for (const row of this.#db
+        .prepare("SELECT * FROM sessions WHERE quest_state_json IS NULL")
+        .all() as SqlRow[]) {
+        const session = this.#sessionFromRow(
+          row,
+          !missingTables.includes("messages"),
+        );
+        const ledger = this.#db
+          .prepare(
+            "SELECT COUNT(*) AS count FROM quest_events WHERE session_id = ?",
+          )
+          .get(session.id) as SqlRow;
+        if (Number(ledger.count) !== 0) {
+          throw new CorruptDatabaseError(
+            "Quest event ledger exists without a session snapshot.",
+          );
+        }
+        initializeQuestState.run(
+          jsonText(initialQuestSessionState(session)),
+          session.id,
+        );
+      }
+      if (version < 11 && !missingTables.includes("messages")) {
+        this.#backfillQuestMemoryNotes();
+      }
       if (version !== SCHEMA_VERSION) {
         this.#db.exec(`PRAGMA user_version = ${SCHEMA_VERSION};`);
       }
@@ -1921,6 +2955,62 @@ export class GameDatabase {
     }
   }
 
+  #startReceipt<T>(
+    requestId: string | undefined,
+    fingerprint: string,
+  ): T | undefined {
+    if (requestId === undefined) return undefined;
+    assertId(requestId, "requestId");
+    const row = this.#db
+      .prepare(
+        `SELECT r.fingerprint, r.session_id, s.result_json
+      FROM session_start_requests r LEFT JOIN session_start_results s ON s.request_id = r.request_id
+      WHERE r.request_id = ?`,
+      )
+      .get(requestId) as SqlRow | undefined;
+    if (!row) return undefined;
+    if (
+      row.result_json === null ||
+      row.result_json === undefined ||
+      !this.#getSessionRow(String(row.session_id))
+    ) {
+      throw new ConflictError(
+        "Permintaan sebelumnya tidak dapat dipulihkan; periksa sesi atau cadangan.",
+        "START_RECEIPT_UNAVAILABLE",
+      );
+    }
+    if (row.fingerprint !== fingerprint) {
+      throw new ConflictError(
+        "ID permintaan sudah digunakan untuk input berbeda.",
+        "START_REQUEST_CONFLICT",
+      );
+    }
+    return parseJson<T>(
+      String(row.result_json),
+      "session start result",
+      TRANSFER_LIMIT,
+    );
+  }
+
+  #saveStartReceipt(
+    requestId: string | undefined,
+    fingerprint: string,
+    sessionId: string,
+    result: unknown,
+  ): void {
+    if (requestId === undefined) return;
+    this.#db
+      .prepare(
+        "INSERT INTO session_start_requests (request_id, fingerprint, session_id) VALUES (?, ?, ?)",
+      )
+      .run(requestId, fingerprint, sessionId);
+    this.#db
+      .prepare(
+        "INSERT INTO session_start_results (request_id, result_json) VALUES (?, ?)",
+      )
+      .run(requestId, jsonText(result, TRANSFER_LIMIT));
+  }
+
   #getGameRow(id: string): SqlRow | undefined {
     return this.#db.prepare("SELECT * FROM games WHERE id = ?").get(id) as
       SqlRow | undefined;
@@ -1945,7 +3035,7 @@ export class GameDatabase {
       SqlRow | undefined;
   }
 
-  #sessionFromRow(row: SqlRow): StoredSession {
+  #sessionFromRow(row: SqlRow, validateHistory = true): StoredSession {
     const definitionSnapshot = validateDefinitionDocument(
       parseJson(row.definition_snapshot_json as string, "Session definition"),
     );
@@ -2025,18 +3115,83 @@ export class GameDatabase {
         `Session state tidak valid: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
-    const max = this.#db
-      .prepare(
-        "SELECT MAX(sequence) AS sequence FROM messages WHERE session_id = ?",
-      )
-      .get(session.id) as SqlRow;
-    const expected = max.sequence === null ? 0 : Number(max.sequence) + 1;
-    if (session.nextSequence !== expected) {
-      throw new CorruptDatabaseError(
-        "Session nextSequence tidak sesuai history.",
-      );
+    if (validateHistory) {
+      const max = this.#db
+        .prepare(
+          "SELECT MAX(sequence) AS sequence FROM messages WHERE session_id = ?",
+        )
+        .get(session.id) as SqlRow;
+      const expected = max.sequence === null ? 0 : Number(max.sequence) + 1;
+      if (session.nextSequence !== expected) {
+        throw new CorruptDatabaseError(
+          "Session nextSequence tidak sesuai history.",
+        );
+      }
     }
     return { ...session, revision: Number(row.revision) };
+  }
+
+  #questStateFromRow(row: SqlRow, session: StoredSession): QuestSessionState {
+    const ledger = this.#db
+      .prepare(
+        "SELECT COUNT(*) AS count, COALESCE(MIN(sequence), 0) AS min, COALESCE(MAX(sequence), 0) AS max FROM quest_events WHERE session_id = ?",
+      )
+      .get(session.id) as SqlRow;
+    const count = Number(ledger.count);
+    const min = Number(ledger.min);
+    const max = Number(ledger.max);
+    try {
+      if (row.quest_state_json === null) {
+        throw new Error("Quest session snapshot is missing.");
+      }
+      const references = createQuestReferenceIndex(
+        session.definitionSnapshot,
+        session.state,
+      );
+      references.factIds = this.getQuestKnownFactIds(session.id);
+      const snapshot = parseQuestSnapshotForSession(
+        parseJson(row.quest_state_json as string, "Quest session state"),
+        session,
+        references,
+      );
+      const latest =
+        count === 0
+          ? undefined
+          : (this.#db
+              .prepare(
+                "SELECT sequence, evidence_json FROM quest_events WHERE session_id = ? ORDER BY sequence DESC LIMIT 1",
+              )
+              .get(session.id) as SqlRow | undefined);
+      const lastEvent =
+        latest === undefined
+          ? undefined
+          : parseQuestEventRecord(
+              parseJson(latest.evidence_json as string, "Quest event"),
+              {
+                ...questReferencesForSession(session, snapshot),
+                factIds: references.factIds,
+              },
+            );
+      if (
+        !Number.isSafeInteger(count) ||
+        !Number.isSafeInteger(min) ||
+        !Number.isSafeInteger(max) ||
+        snapshot.lastSequence !== count ||
+        snapshot.lastSequence !== max ||
+        (count === 0
+          ? min !== 0 || snapshot.turnCount !== 0
+          : min !== 1 ||
+            lastEvent?.sequence !== max ||
+            snapshot.turnCount !== lastEvent.turnCount)
+      ) {
+        throw new Error("Snapshot sequence does not match its event ledger.");
+      }
+      return snapshot;
+    } catch (error) {
+      throw new CorruptDatabaseError(
+        `Quest session snapshot is invalid: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 
   #messageFromRow(row: SqlRow): Message {
@@ -2119,14 +3274,18 @@ export class GameDatabase {
       .run(definition.id, jsonText(definition), revision, definition.updatedAt);
   }
 
-  #insertSession(session: GameSession, revision = 1): void {
+  #insertSession(
+    session: GameSession,
+    revision = 1,
+    questState: QuestSessionState = initialQuestSessionState(session),
+  ): void {
     this.#db
       .prepare(
         `INSERT INTO sessions(
            id, game_id, definition_snapshot_json, state_json, ai_json,
            next_sequence, revision, updated_at, world_map_json, lore_refs_json,
-           name, pinned
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           name, pinned, quest_state_json
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         session.id,
@@ -2143,6 +3302,7 @@ export class GameDatabase {
           : jsonText(session.lorebookRefs),
         session.name ?? null,
         session.pinned === true ? 1 : 0,
+        jsonText(questState),
       );
   }
 
@@ -3820,7 +4980,11 @@ export class GameDatabase {
       throw new ValidationError("Session start harus object.");
     const name =
       input.name === undefined ? undefined : normalizeSessionName(input.name);
-    const definition = validateDefinitionDocument(input.definition, now());
+    const normalizedDefinition = validateDefinitionDocument(
+      input.definition,
+      "1970-01-01T00:00:00.000Z",
+    );
+    const definition = { ...normalizedDefinition, updatedAt: now() };
     const playability = validatePlayability(definition);
     if (playability.length) throw new ValidationError(playability.join(" "));
     const hasProfile = input.profileId !== undefined;
@@ -3841,16 +5005,38 @@ export class GameDatabase {
       definition.lorebookRefs === undefined
         ? undefined
         : parseLoreRefs(definition.lorebookRefs);
-    this.validateLoreBindings(lorebookRefs ?? [], definition);
-    const worldMap = this.getWorldMap(definition);
+    if (input.profileId !== undefined) assertId(input.profileId, "profileId");
+    const fingerprint = createHash("sha256")
+      .update(
+        canonicalJson({
+          version: 1,
+          kind: "definition",
+          definition: normalizedDefinition,
+          expectedGameRevision: input.expectedGameRevision ?? null,
+          name: name ?? null,
+          source:
+            input.profileId === undefined
+              ? { ai }
+              : { profileId: input.profileId },
+          sessionId: input.sessionId ?? null,
+        }),
+      )
+      .digest("hex");
     const sessionId = input.sessionId ?? randomUUID();
     assertId(sessionId, "session.id");
     if (input.expectedGameRevision !== undefined) {
       assertRevision(input.expectedGameRevision);
     }
-    let gameRevision = 1;
-    let session!: GameSession;
-    this.#transaction(() => {
+    return this.#transaction(() => {
+      const replay = this.#startReceipt<SessionStartResult>(
+        input.requestId,
+        fingerprint,
+      );
+      if (replay) return replay;
+      this.validateLoreBindings(lorebookRefs ?? [], definition);
+      const worldMap = this.getWorldMap(definition);
+      let gameRevision = 1;
+      let session: GameSession;
       const snapshot =
         input.profileId === undefined
           ? undefined
@@ -3887,7 +5073,7 @@ export class GameDatabase {
         ...(worldMap === undefined ? {} : { worldMap }),
         ...(lorebookRefs === undefined ? {} : { lorebookRefs }),
       };
-      this.#insertSession(session);
+      this.#insertSession(session, 1, initialQuestSessionState(session));
       if (snapshot) {
         this.#setSessionAiBinding(
           session.id,
@@ -3895,11 +5081,13 @@ export class GameDatabase {
           snapshot.credentialId,
         );
       }
+      const result = {
+        game: { value: structuredClone(definition), revision: gameRevision },
+        session: { value: session, revision: 1 },
+      };
+      this.#saveStartReceipt(input.requestId, fingerprint, sessionId, result);
+      return result;
     });
-    return {
-      game: { value: structuredClone(definition), revision: gameRevision },
-      session: { value: session, revision: 1 },
-    };
   }
 
   startSession(input: StartSessionForDefinitionInput): SessionStartResult {
@@ -3916,6 +5104,7 @@ export class GameDatabase {
             "name",
             "ai",
             "profileId",
+            "requestId",
             "sessionId",
           ].includes(key),
       )
@@ -3940,10 +5129,32 @@ export class GameDatabase {
         throw new ValidationError("Pilih profil AI untuk provider custom.");
       }
     }
+    if (input.profileId !== undefined) assertId(input.profileId, "profileId");
+    const fingerprint = createHash("sha256")
+      .update(
+        canonicalJson({
+          version: 1,
+          kind: "saved",
+          gameId: input.gameId,
+          expectedGameRevision: input.expectedGameRevision,
+          name: name ?? null,
+          source:
+            input.profileId === undefined
+              ? { ai }
+              : { profileId: input.profileId },
+          sessionId: input.sessionId ?? null,
+        }),
+      )
+      .digest("hex");
     const sessionId = input.sessionId ?? randomUUID();
     assertId(sessionId, "session.id");
-    let session!: GameSession;
-    this.#transaction(() => {
+    return this.#transaction(() => {
+      const replay = this.#startReceipt<StoredSession>(
+        input.requestId,
+        fingerprint,
+      );
+      if (replay) return replay;
+      let session: GameSession;
       const row = this.#getGameRow(input.gameId);
       if (!row) throw new NotFoundError("Game tidak ditemukan.");
       const game = this.#gameFromRow(row);
@@ -3976,7 +5187,7 @@ export class GameDatabase {
         ...(lorebookRefs === undefined ? {} : { lorebookRefs }),
       };
       this.#validateSessionState(session);
-      this.#insertSession(session);
+      this.#insertSession(session, 1, initialQuestSessionState(session));
       if (snapshot) {
         this.#setSessionAiBinding(
           session.id,
@@ -3984,8 +5195,10 @@ export class GameDatabase {
           snapshot.credentialId,
         );
       }
+      const result = { ...session, revision: 1 };
+      this.#saveStartReceipt(input.requestId, fingerprint, sessionId, result);
+      return result;
     });
-    return { ...session, revision: 1 };
   }
 
   getSession(id: string): StoredSession | undefined {
@@ -3993,6 +5206,43 @@ export class GameDatabase {
     this.#assertOpen();
     const row = this.#getSessionRow(id);
     return row ? this.#sessionFromRow(row) : undefined;
+  }
+  getQuestKnownFactIds(sessionId: string): string[] {
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    const rows = this.#db
+      .prepare(
+        "SELECT evidence_json FROM quest_replay_evidence WHERE session_id = ? ORDER BY first_sequence",
+      )
+      .all(sessionId) as SqlRow[];
+    const states = rows.flatMap((row) => {
+      const evidence = parseJson<QuestReplayEvidence>(
+        String(row.evidence_json),
+        "quest replay evidence",
+        TRANSFER_LIMIT,
+      );
+      return evidence.version === 1
+        ? evidence.evaluationStates.map(({ state }) => state)
+        : [
+            evidence.actionState,
+            ...(evidence.preActionState ? [evidence.preActionState] : []),
+          ];
+    });
+    return [
+      ...new Set(
+        [session.state, ...states].flatMap((state) =>
+          state.facts.map(({ id }) => id),
+        ),
+      ),
+    ];
+  }
+
+  getQuestSessionState(sessionId: string): QuestSessionState {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const row = this.#getSessionRow(sessionId);
+    if (!row) throw new NotFoundError("Session tidak ditemukan.");
+    return this.#questStateFromRow(row, this.#sessionFromRow(row));
   }
 
   listSessions(gameId: string): StoredSession[] {
@@ -4107,6 +5357,7 @@ export class GameDatabase {
       if (!row) throw new NotFoundError("Session tidak ditemukan.");
       const stored = this.#sessionFromRow(row);
       this.#checkExpected(stored.revision, expectedRevision, "Session");
+      const questState = this.#questStateFromRow(row, stored);
       this.#assertNoRunningRun(id);
       const definitionSnapshot = structuredClone(
         patch.definitionSnapshot === undefined
@@ -4189,6 +5440,25 @@ export class GameDatabase {
           : { lorebookRefs: structuredClone(stored.lorebookRefs) }),
       };
       this.#validateSessionState(updated);
+      try {
+        const references = createQuestReferenceIndex(
+          updated.definitionSnapshot,
+          updated.state,
+        );
+        references.factIds = [
+          ...new Set([...references.factIds, ...this.getQuestKnownFactIds(id)]),
+        ];
+        parseQuestSnapshotForSession(questState, updated, references);
+      } catch (error) {
+        throw new ValidationError(
+          `Session update would invalidate quest state: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      if (stored.revision >= Number.MAX_SAFE_INTEGER) {
+        throw new ValidationError(
+          "Session revision cannot be incremented safely.",
+        );
+      }
       const result = this.#db
         .prepare(
           `UPDATE sessions SET definition_snapshot_json = ?, state_json = ?, ai_json = ?,
@@ -4400,6 +5670,24 @@ export class GameDatabase {
         return run;
       }
       this.#checkExpected(session.revision, input.expectedRevision, "Session");
+      const historicalRun = this.#db
+        .prepare(
+          `SELECT 1 FROM world_events WHERE session_id = ? AND run_id = ?
+         UNION ALL
+         SELECT 1 FROM quest_events WHERE session_id = ? AND run_id = ? LIMIT 1`,
+        )
+        .get(
+          input.sessionId,
+          input.requestId,
+          input.sessionId,
+          input.requestId,
+        );
+      if (historicalRun) {
+        throw new ConflictError(
+          "Request ID belongs to imported history and cannot be reused.",
+          "IMPORTED_RUN_ID_CONFLICT",
+        );
+      }
       this.#assertNoRunningRun(input.sessionId);
       const created = now();
       this.#db
@@ -4525,6 +5813,15 @@ export class GameDatabase {
         if (canonicalJson(currentRun.result) !== canonicalJson(commit.result)) {
           throw new ConflictError("Run telah commit dengan result berbeda.");
         }
+        const questReplayJson =
+          commit.quest === undefined
+            ? null
+            : canonicalJson(JSON.parse(jsonText(commit.quest, TRANSFER_LIMIT)));
+        if (runRow.quest_commit_json !== questReplayJson) {
+          throw new ConflictError(
+            "Run telah commit dengan quest data berbeda.",
+          );
+        }
         const existingSession = this.getSession(sessionId);
         if (!existingSession)
           throw new NotFoundError("Session tidak ditemukan.");
@@ -4545,6 +5842,11 @@ export class GameDatabase {
         currentRun.expectedRevision,
         "Session",
       );
+      if (current.revision >= Number.MAX_SAFE_INTEGER) {
+        throw new ValidationError(
+          "Session revision cannot be incremented safely.",
+        );
+      }
       if (!Array.isArray(commit.messages)) {
         throw new ValidationError("messages harus array.");
       }
@@ -4576,31 +5878,190 @@ export class GameDatabase {
       };
       const allMessages = [...this.#messages(sessionId), ...messages];
       validateSessionDocument(updated, allMessages);
+      const previousQuest = this.#questStateFromRow(row, current);
+      const questCommit =
+        commit.quest === undefined
+          ? undefined
+          : prepareQuestRunCommit(
+              commit.quest,
+              updated,
+              previousQuest,
+              current.state,
+              this.getQuestKnownFactIds(sessionId),
+              messages,
+              requestId,
+              current.revision + 1,
+            );
+      const hasQuestSession =
+        updated.definitionSnapshot.questCatalog !== undefined ||
+        previousQuest.definitions.length > 0 ||
+        previousQuest.progress.length > 0 ||
+        previousQuest.lastSequence > 0 ||
+        previousQuest.turnCount > 0;
+      if (
+        questCommit === undefined &&
+        hasQuestSession &&
+        (currentRun.kind === "turn" || currentRun.kind === "item_use")
+      ) {
+        throw new ValidationError(
+          "Quest state is required for quest-enabled turn and item-use commits.",
+        );
+      }
+      if (questCommit === undefined) {
+        try {
+          parseQuestSnapshotForSession(previousQuest, updated);
+        } catch (error) {
+          throw new ValidationError(
+            `Run commit would invalidate quest state: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
+      if (questCommit) {
+        appendQuestRecords(
+          this.#db,
+          questCommit.appendInput,
+          questCommit.references,
+        );
+      }
+      const worldSequence = Number(
+        (
+          this.#db
+            .prepare(
+              "SELECT COALESCE(MAX(sequence), 0) + 1 AS next FROM world_events WHERE session_id = ?",
+            )
+            .get(sessionId) as SqlRow
+        ).next,
+      );
+      if (
+        commit.worldItemId !== undefined &&
+        (currentRun.kind !== "item_use" ||
+          !definitionSnapshot.items.some(
+            (item) => item.id === commit.worldItemId,
+          ))
+      ) {
+        throw new ValidationError(
+          "World event item must belong to the committed item-use run.",
+        );
+      }
+      const commandEvent =
+        questCommit?.appendInput.actor === "player" &&
+        questCommit.appendInput.visibility === "private" &&
+        canonicalJson(questCommit.appendInput.knownBy) ===
+          canonicalJson(["player"])
+          ? questCommit.appendInput.eventRecords.find(
+              (event) => event.type === "command",
+            )
+          : undefined;
+      const playerMessage = messages.find(
+        (message) => message.role === "PLAYER",
+      );
+      const worldEvent: CommittedWorldEvent = {
+        version: 1,
+        sessionId,
+        eventId: randomUUID(),
+        runId: requestId,
+        sequence: worldSequence,
+        revision: current.revision + 1,
+        actor: "player",
+        source: "committed-run",
+        evidence: {
+          messageIds: messages.map((message) => message.id),
+          questEventIds:
+            questCommit?.appendInput.actor === "player" &&
+            questCommit.appendInput.visibility === "private" &&
+            canonicalJson(questCommit.appendInput.knownBy) ===
+              canonicalJson(["player"])
+              ? questCommit.appendInput.eventRecords.map(
+                  (event) => event.eventId,
+                )
+              : [],
+        },
+        visibility: "private",
+        knownBy: messages.every(
+          (message) =>
+            message.visibility !== "private" ||
+            message.knownBy?.includes("player"),
+        )
+          ? ["player"]
+          : [],
+        occurredAt: updated.updatedAt,
+        payload: commandEvent
+          ? { type: "quest_command", questEventId: commandEvent.eventId }
+          : currentRun.kind === "turn" && playerMessage
+            ? { type: "player_action", messageId: playerMessage.id }
+            : currentRun.kind === "item_use" && commit.worldItemId
+              ? { type: "item_use", itemId: commit.worldItemId }
+              : currentRun.kind === "opening"
+                ? { type: "opening" }
+                : { type: "run_committed", kind: currentRun.kind },
+      };
+      this.#db
+        .prepare(
+          "INSERT INTO world_events (session_id, sequence, event_id, run_id, event_json) VALUES (?, ?, ?, ?, ?)",
+        )
+        .run(
+          sessionId,
+          worldSequence,
+          worldEvent.eventId,
+          requestId,
+          jsonText(worldEvent),
+        );
+      if (questCommit?.replayEvidence) {
+        const evidence = questCommit.replayEvidence;
+        this.#db
+          .prepare(
+            `INSERT INTO quest_replay_evidence
+             (session_id, run_id, first_sequence, evidence_json)
+             VALUES (?, ?, ?, ?)`,
+          )
+          .run(
+            sessionId,
+            evidence.runId,
+            evidence.version === 1
+              ? evidence.evaluationStates[0].sequence
+              : evidence.firstSequence,
+            jsonText(evidence, TRANSFER_LIMIT),
+          );
+      }
       const snapshotJson =
         commit.definitionSnapshot === undefined
           ? null
           : jsonText(definitionSnapshot);
-      this.#db
+      const updateSession = this.#db
         .prepare(
           `UPDATE sessions SET definition_snapshot_json = COALESCE(?, definition_snapshot_json),
-           state_json = ?, next_sequence = ?, revision = revision + 1,
-           updated_at = ? WHERE id = ? AND revision = ?`,
+           state_json = ?, next_sequence = ?, quest_state_json = COALESCE(?, quest_state_json),
+           revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`,
         )
         .run(
           snapshotJson,
           jsonText(state),
           next,
+          questCommit === undefined ? null : jsonText(questCommit.snapshot),
           updated.updatedAt,
           sessionId,
           currentRun.expectedRevision,
         );
+      if (Number(updateSession.changes) !== 1) {
+        throw new ConflictError("Session revision berubah.");
+      }
       for (const message of messages) this.#insertMessage(message);
-      this.#db
+      const updateRun = this.#db
         .prepare(
           `UPDATE turns SET status = 'committed', result_json = ?, error_json = NULL,
-           updated_at = ? WHERE session_id = ? AND request_id = ? AND status = 'running'`,
+           quest_commit_json = ?, updated_at = ?
+           WHERE session_id = ? AND request_id = ? AND status = 'running'`,
         )
-        .run(resultJson, updated.updatedAt, sessionId, requestId);
+        .run(
+          resultJson,
+          questCommit?.replayJson ?? null,
+          updated.updatedAt,
+          sessionId,
+          requestId,
+        );
+      if (Number(updateRun.changes) !== 1) {
+        throw new ConflictError("Run status changed before commit.");
+      }
       session = { ...updated, revision: current.revision + 1 };
       run = this.getRun(sessionId, requestId)!;
     });
@@ -4945,6 +6406,15 @@ export class GameDatabase {
       throw new ValidationError("Query harus string.");
     const ftsQuery = makeFtsQuery(query.trim());
     if (!ftsQuery) return [];
+    const queryTokens =
+      query
+        .normalize("NFKC")
+        .toLocaleLowerCase()
+        .match(/[\p{L}\p{N}_-]+/gu) ?? [];
+    const matchesQuery = (text: string) => {
+      const normalized = text.normalize("NFKC").toLocaleLowerCase();
+      return queryTokens.some((token) => normalized.includes(token));
+    };
     const session = this.getSession(sessionId);
     if (!session) throw new NotFoundError("Session tidak ditemukan.");
     if (
@@ -4958,20 +6428,7 @@ export class GameDatabase {
       if (fact.visibility === "private" && !fact.knownBy.includes(audienceId)) {
         return false;
       }
-      const text = fact.text.normalize("NFKC").toLocaleLowerCase();
-      const tokens =
-        query
-          .normalize("NFKC")
-          .toLocaleLowerCase()
-          .match(/[\p{L}\p{N}_-]+/gu) ?? [];
-      let matches = false;
-      for (const token of tokens) {
-        if (text.includes(token)) {
-          matches = true;
-          break;
-        }
-      }
-      return matches;
+      return matchesQuery(fact.text);
     });
     const rows = this.#db
       .prepare(
@@ -4986,9 +6443,8 @@ export class GameDatabase {
     let excerptBytes = 0;
     const add = (result: MemoryResult): void => {
       if (results.length >= 5 || excerptBytes >= 4000) return;
-      const text = result.kind === "fact" ? result.excerpt : result.excerpt;
       const remaining = 4000 - excerptBytes;
-      const excerpt = truncateUtf8(text, remaining);
+      const excerpt = truncateUtf8(result.excerpt, remaining);
       if (!excerpt) return;
       excerptBytes += Buffer.byteLength(excerpt, "utf8");
       results.push({ ...result, excerpt });
@@ -5003,6 +6459,24 @@ export class GameDatabase {
         knownBy: fact.knownBy,
         createdAt: fact.createdAt,
       });
+    }
+    if (results.length < 5 && excerptBytes < 4000) {
+      for (const note of searchQuestMemoryNotes(this.#db, {
+        sessionId,
+        audience: audienceId,
+        queryTokens,
+        limit: Math.min(5 - results.length, messages.length ? 4 : 5),
+      })) {
+        add({
+          kind: "quest",
+          id: note.id,
+          excerpt: note.content,
+          visibility: note.visibility,
+          knownBy: note.knownBy,
+          sequence: note.sequence,
+          createdAt: note.occurredAt,
+        });
+      }
     }
     for (const message of messages) {
       add({
@@ -5275,7 +6749,71 @@ export class GameDatabase {
   exportSave(sessionId: string): ExportBundle {
     const session = this.getSession(sessionId);
     if (!session) throw new NotFoundError("Session tidak ditemukan.");
-    const messages = this.getHistory(sessionId);
+    const questState = this.getQuestSessionState(sessionId);
+    const questRecords = exportQuestRecords(this.#db, sessionId);
+    const evidenceRows = this.#db
+      .prepare(
+        `SELECT run_id, first_sequence, evidence_json
+         FROM quest_replay_evidence WHERE session_id = ? ORDER BY first_sequence`,
+      )
+      .all(sessionId) as SqlRow[];
+    const replayEvidence = evidenceRows.map((row) => {
+      const evidence = parseJson<QuestReplayEvidence>(
+        String(row.evidence_json),
+        "quest replay evidence",
+        TRANSFER_LIMIT,
+      );
+      const firstSequence =
+        evidence.version === 1
+          ? evidence.evaluationStates[0]?.sequence
+          : evidence.firstSequence;
+      if (
+        evidence.runId !== String(row.run_id) ||
+        firstSequence !== Number(row.first_sequence)
+      ) {
+        throw new CorruptDatabaseError(
+          "Quest replay evidence metadata does not match its stored row.",
+        );
+      }
+      return evidence;
+    });
+    const messages = this.#messages(sessionId);
+    const worldEvents = (
+      this.#db
+        .prepare(
+          "SELECT event_json FROM world_events WHERE session_id = ? ORDER BY sequence",
+        )
+        .all(sessionId) as SqlRow[]
+    ).map((row) =>
+      parseJson<CommittedWorldEvent>(String(row.event_json), "world event"),
+    );
+    const validatedWorldEvents =
+      worldEvents.length === 0
+        ? []
+        : parsePortableWorldEvents(
+            { version: 1, coverage: "legacy-incomplete", events: worldEvents },
+            session.id,
+            messages,
+            questRecords.events,
+            session.definitionSnapshot.items.map(({ id }) => id),
+          ).events;
+    const questData =
+      session.definitionSnapshot.questCatalog !== undefined ||
+      questState.definitions.length > 0 ||
+      questState.progress.length > 0 ||
+      questState.lastSequence > 0 ||
+      questState.turnCount > 0 ||
+      questRecords.events.length > 0 ||
+      questRecords.outboxRecords.length > 0 ||
+      questRecords.memoryNotes.length > 0
+        ? portableQuestSave(
+            session,
+            questState,
+            questRecords,
+            replayEvidence,
+            validatedWorldEvents,
+          )
+        : undefined;
     const refs = parseLoreRefs(
       session.lorebookRefs ?? session.definitionSnapshot.lorebookRefs ?? [],
     );
@@ -5290,7 +6828,22 @@ export class GameDatabase {
       }
       return { ...ref, digest: String(row.digest) };
     });
-    const bundle = createExportBundle(session, messages, now(), dependencies);
+    const bundle = createExportBundle(
+      session,
+      messages,
+      now(),
+      dependencies,
+      questData,
+      worldEvents.length === 0
+        ? {}
+        : {
+            worldEvents: {
+              version: 1,
+              coverage: "legacy-incomplete",
+              events: worldEvents,
+            },
+          },
+    );
     jsonText(bundle, TRANSFER_LIMIT);
     return bundle;
   }
@@ -5372,16 +6925,238 @@ export class GameDatabase {
         ? {}
         : { lorebookRefs: structuredClone(refs) }),
     };
-    const messages = prepared.messages.map((message) => ({
-      ...message,
-      id: randomUUID(),
-      sessionId,
-    }));
+    const messageIdMap = new Map<string, string>();
+    const messages = prepared.messages.map((message) => {
+      const id = randomUUID();
+      messageIdMap.set(message.id, id);
+      return { ...message, id, sessionId };
+    });
+    const remapMessageId = (messageId: string, label: string): string => {
+      const id = messageIdMap.get(messageId);
+      if (id === undefined) {
+        throw new ValidationError(`${label} references a missing message.`);
+      }
+      return id;
+    };
+    const importedWorldEvents =
+      prepared.worldEvents === undefined
+        ? undefined
+        : {
+            ...prepared.worldEvents,
+            events: prepared.worldEvents.events.map((event) => ({
+              ...event,
+              sessionId,
+              payload:
+                event.payload.type === "player_action"
+                  ? {
+                      ...event.payload,
+                      messageId: remapMessageId(
+                        event.payload.messageId,
+                        "World event action",
+                      ),
+                    }
+                  : event.payload,
+              evidence: {
+                ...event.evidence,
+                messageIds: event.evidence.messageIds.map((id) =>
+                  remapMessageId(id, "World event"),
+                ),
+              },
+            })),
+          };
+    let importedQuest = prepared.quest;
+    if (importedQuest) {
+      const questById = new Map(
+        importedQuest.snapshot.definitions.map((entry) => [entry.id, entry]),
+      );
+      importedQuest = {
+        ...importedQuest,
+        snapshot: { ...importedQuest.snapshot, sessionId },
+        records: {
+          ...importedQuest.records,
+          events: importedQuest.records.events.map((entry) => {
+            const event = entry.eventRecord;
+            if (
+              event.type !== "state_committed" ||
+              event.playerMessageId === undefined
+            ) {
+              return entry;
+            }
+            const playerMessageId = remapMessageId(
+              event.playerMessageId,
+              `Quest state event ${event.eventId}`,
+            );
+            return {
+              ...entry,
+              eventRecord: { ...event, playerMessageId },
+            };
+          }),
+          outboxRecords: importedQuest.records.outboxRecords.map((entry) => {
+            const definition = questById.get(entry.questId);
+            if (!definition) {
+              throw new ValidationError(
+                `Quest outbox references missing quest "${entry.questId}".`,
+              );
+            }
+            return {
+              ...entry,
+              id: `${sessionId}:${definition.id}:${definition.revision}:${entry.kind}:${entry.eventId}`,
+            };
+          }),
+        },
+        definitionSnapshots: importedQuest.definitionSnapshots.map((entry) => ({
+          ...entry,
+          id: gameId,
+        })),
+        replayEvidence: importedQuest.replayEvidence.map((entry) => {
+          const remapped =
+            entry.version === 2
+              ? {
+                  ...entry,
+                  runMessageIds: entry.runMessageIds.map((id) =>
+                    remapMessageId(
+                      id,
+                      `Replay evidence for run ${entry.runId}`,
+                    ),
+                  ),
+                  ...(entry.actionMessageId === undefined
+                    ? {}
+                    : {
+                        actionMessageId: remapMessageId(
+                          entry.actionMessageId,
+                          `Replay evidence for run ${entry.runId}`,
+                        ),
+                      }),
+                }
+              : entry;
+          return {
+            ...remapped,
+            beforeSnapshot: { ...entry.beforeSnapshot, sessionId },
+          };
+        }),
+      };
+      const validatedBundle = createExportBundle(
+        session,
+        messages,
+        now(),
+        prepared.loreDependencies,
+        importedQuest,
+        importedWorldEvents === undefined
+          ? {}
+          : { worldEvents: importedWorldEvents },
+      );
+      if (validatedBundle.version !== 3 && validatedBundle.version !== 4) {
+        throw new ValidationError("Quest save did not retain quest data.");
+      }
+      importedQuest = validatedBundle.quest;
+    }
+    if (importedWorldEvents && !importedQuest) {
+      createExportBundle(
+        session,
+        messages,
+        now(),
+        prepared.loreDependencies,
+        importedQuest,
+        { worldEvents: importedWorldEvents },
+      );
+    }
+    let importedRevision = 1;
+    for (const event of importedQuest?.records.events ?? []) {
+      importedRevision = Math.max(importedRevision, event.revision);
+    }
+    for (const evidence of importedQuest?.replayEvidence ?? []) {
+      importedRevision = Math.max(importedRevision, evidence.revision);
+    }
+    for (const event of importedWorldEvents?.events ?? []) {
+      importedRevision = Math.max(importedRevision, event.revision);
+    }
+    if (importedRevision >= Number.MAX_SAFE_INTEGER) {
+      throw new ValidationError(
+        "Imported event revision leaves no safe next session revision.",
+      );
+    }
     validateSessionDocument(session, messages);
     this.#transaction(() => {
       this.#insertGame(game);
-      this.#insertSession(session);
+      this.#insertSession(
+        session,
+        importedRevision,
+        importedQuest?.snapshot ?? initialQuestSessionState(session),
+      );
+      if (importedQuest) {
+        const effectiveDefinition = pickGameDefinition({
+          ...session.definitionSnapshot,
+          ...(session.worldMap === undefined
+            ? {}
+            : { worldMap: session.worldMap }),
+        });
+        const effectiveSession = {
+          ...session,
+          definitionSnapshot: effectiveDefinition,
+        };
+        const references = questReferencesForStates(
+          effectiveSession,
+          importedQuest.snapshot,
+          importedQuest.replayEvidence.flatMap((entry) =>
+            entry.version === 1
+              ? entry.evaluationStates.map((evaluation) => evaluation.state)
+              : [
+                  entry.actionState,
+                  ...(entry.preActionState ? [entry.preActionState] : []),
+                ],
+          ),
+        );
+        importQuestRecords(
+          this.#db,
+          sessionId,
+          importedQuest.records,
+          references,
+        );
+        const definitionSnapshots = importedQuest.definitionSnapshots;
+        const fullReplayEvidence: QuestReplayEvidence[] =
+          importedQuest.replayEvidence.map((entry) => {
+            const definitionSnapshot =
+              definitionSnapshots[entry.definitionIndex];
+            if (!definitionSnapshot) {
+              throw new ValidationError(
+                "Quest replay evidence references a missing definition snapshot.",
+              );
+            }
+            const { definitionIndex: _definitionIndex, ...evidence } = entry;
+            return { ...evidence, definitionSnapshot };
+          });
+        for (const evidence of fullReplayEvidence) {
+          this.#db
+            .prepare(
+              `INSERT INTO quest_replay_evidence
+               (session_id, run_id, first_sequence, evidence_json)
+               VALUES (?, ?, ?, ?)`,
+            )
+            .run(
+              sessionId,
+              evidence.runId,
+              evidence.version === 1
+                ? evidence.evaluationStates[0].sequence
+                : evidence.firstSequence,
+              jsonText(evidence, TRANSFER_LIMIT),
+            );
+        }
+      }
       for (const message of messages) this.#insertMessage(message);
+      if (importedWorldEvents) {
+        const insert = this.#db.prepare(
+          "INSERT INTO world_events (session_id, sequence, event_id, run_id, event_json) VALUES (?, ?, ?, ?, ?)",
+        );
+        for (const event of importedWorldEvents.events) {
+          insert.run(
+            sessionId,
+            event.sequence,
+            event.eventId,
+            event.runId,
+            jsonText(event),
+          );
+        }
+      }
     });
     return { gameId, sessionId };
   }
@@ -5517,7 +7292,7 @@ export class GameDatabase {
             );
           }
         } else {
-          this.#insertSession(session);
+          this.#insertSession(session, 1, initialQuestSessionState(session));
         }
       }
       for (const message of normalized.messages) {
@@ -5669,6 +7444,13 @@ export class GameDatabase {
         version !== 2 &&
         version !== 3 &&
         version !== 4 &&
+        version !== 5 &&
+        version !== 6 &&
+        version !== 7 &&
+        version !== 8 &&
+        version !== 9 &&
+        version !== 10 &&
+        version !== 11 &&
         version !== SCHEMA_VERSION
       ) {
         throw new DatabaseError(
@@ -5705,6 +7487,8 @@ export class GameDatabase {
           if (refs.length) staged.validateLoreBindings(refs, game);
           for (const session of staged.listSessions(game.id)) {
             staged.getHistory(session.id);
+            staged.getQuestSessionState(session.id);
+            exportQuestRecords(staged.#db, session.id);
             staged.getWorldMap(session);
             const sessionRefs = parseLoreRefs(session.lorebookRefs ?? []);
             if (sessionRefs.length) {

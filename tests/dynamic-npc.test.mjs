@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createServer } from "vite";
+import { narratorWireText } from "./narrator-wire.mjs";
 
 const providerKey = "dynamic-npc-offline-key";
 let vite;
@@ -110,7 +111,10 @@ function openRouterResponse(content, id) {
       choices: [
         {
           index: 0,
-          message: { role: "assistant", content: JSON.stringify(content) },
+          message: {
+            role: "assistant",
+            content: narratorWireText(JSON.stringify(content)),
+          },
           finish_reason: "stop",
         },
       ],
@@ -278,9 +282,7 @@ function registrationProposal(id = "stranger-1", name = "Lina") {
         type: "REGISTER_NPC",
         id,
         name,
-        description: "A careful courier.",
         personality: ["watchful"],
-        role: "courier",
         goals: ["deliver a sealed note"],
       },
       {
@@ -304,7 +306,7 @@ test("narrator registration clones inputs and applies following effects sequenti
   const state = engineApi.buildInitialState(game);
   const originalGame = structuredClone(game);
   const originalState = structuredClone(state);
-  const proposal = engineApi.parseTurnResponse(registrationProposal());
+  const proposal = engineApi.parseNarratorResponse(registrationProposal());
   const result = engineApi.applyNarratorEffects(game, state, proposal.effects, {
     worldMap: game.worldMap,
   });

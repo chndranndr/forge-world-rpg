@@ -11,7 +11,7 @@ import { resolveNarratorScene } from "./context.js";
 import type { NarratorRunKind } from "./context.js";
 
 export interface MemoryHit {
-  kind: "fact" | "message";
+  kind: "fact" | "quest" | "message";
   id: string;
   text: string;
   source?: "config" | "story";

@@ -29,9 +29,9 @@ import {
   type SessionAiProfileInfo,
 } from "../api";
 import { acquireWriteLock, readLegacySnapshot, releaseWriteLock } from "../db";
-import { DEFAULT_MODELS, type ProviderId } from "../llm";
+import { DEFAULT_MODELS, type AiDefaults } from "../ai-defaults";
+import type { ProviderId } from "../../shared/types";
 import type { AiConfig } from "../types";
-import type { AiDefaults } from "../ai-defaults";
 import type { AiProfile } from "../../shared/ai-profile";
 import AiProfilesPanel from "./AiProfilesPanel";
 import ConfirmDialog from "./ConfirmDialog";

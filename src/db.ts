@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { buildInitialState } from "../shared/engine.js";
 import {
   createExportBundle,
+  ImportError,
   validateExportBundle,
 } from "../shared/validation.js";
 import type {
@@ -240,6 +241,9 @@ export async function importBundle(
   raw: unknown,
 ): Promise<{ gameId: string; sessionId: string }> {
   const prepared = validateExportBundle(raw);
+  if (prepared.quest !== undefined) {
+    throw new ImportError(["Quest saves must be imported into the backend."]);
+  }
   const sessionId = crypto.randomUUID();
   const messages = prepared.messages.map((message) => ({
     ...message,

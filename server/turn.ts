@@ -1,12 +1,31 @@
 import { createHash, randomUUID } from "node:crypto";
 import { useItem as applyItem } from "../shared/engine.js";
-import type { Message, SessionState } from "../shared/types.js";
+import type { QuestCommand, QuestReduction } from "../shared/quest-domain.js";
+import type {
+  GameDefinition,
+  Message,
+  SessionState,
+  TurnEffect,
+  WorldMap,
+} from "../shared/types.js";
 import { runNarrator } from "./agent.js";
 import { NarratorContextError, narratorParticipants } from "./agent/context.js";
 import { ContextCacheError } from "./agent/gemini-cache.js";
 import type { GeminiContextCache } from "./agent/gemini-cache.js";
 import { loadNarratorKnowledge } from "./agent/knowledge.js";
-import { NarratorResponseError } from "./agent/runtime.js";
+import {
+  NarratorContentFilteredError,
+  NarratorResponseError,
+  NarratorTimeoutError,
+} from "./agent/runtime.js";
+import { applyQuestEvent, applyWorldAction } from "./quest-turn.js";
+import {
+  assertProposalAllowed,
+  assertProposalCommandAllowed,
+  compileQuestProposal,
+  MAX_QUEUED_PROPOSALS,
+  queuedProposalCount,
+} from "./quest-proposals.js";
 import type { GameDatabase, RunKind, RunRecord, StoredSession } from "./db.js";
 
 type NarratorKind = "turn" | "opening" | "choices";
@@ -14,9 +33,86 @@ type Work =
   | { kind: "turn"; input: string }
   | { kind: "opening" }
   | { kind: "choices" }
-  | { kind: "item_use"; itemId: string };
+  | { kind: "item_use"; itemId: string }
+  | { kind: "quest_command"; command: QuestCommand };
 
 const activeRuns = new Map<string, Promise<void>>();
+
+function flagSignalId(id: string, value: boolean): string {
+  const plain = `flag:${id}:${value}`;
+  if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(plain)) return plain;
+  const digest = createHash("sha256").update(id).digest("hex");
+  return `flag-sha256:${digest}:${value}`;
+}
+
+function appendFlagSignals(
+  actionChanges: Array<{ id: string; value: boolean }>,
+  events: Array<
+    QuestReduction & {
+      state: SessionState;
+      applied: string[];
+      flagChanges: Array<{ id: string; value: boolean }>;
+    }
+  >,
+  input: {
+    sessionId: string;
+    game: GameDefinition;
+    worldMap?: WorldMap;
+    knownFactIds?: readonly string[];
+  },
+  budget: { count: number },
+  start = 0,
+): void {
+  if (events.length === 0) return;
+  const allowed = new Set(Object.keys(input.worldMap?.flags ?? {}));
+  const signals = (changes: Array<{ id: string; value: boolean }>) =>
+    changes
+      .filter(({ id }) => allowed.has(id))
+      .map(({ id, value }) => flagSignalId(id, value));
+  const pending = [
+    ...signals(actionChanges),
+    ...events.slice(start).flatMap((entry) => signals(entry.flagChanges)),
+  ];
+  let reevaluate = events[events.length - 1].applied.length > 0;
+  // ponytail: cap one run at 256 generated events; use a persistent queue if larger chains are needed.
+  for (let index = 0; reevaluate || index < pending.length;) {
+    if (budget.count >= 256) throw new Error("Quest cascade limit exceeded.");
+    budget.count += 1;
+    const prior = events[events.length - 1];
+    const event = reevaluate
+      ? { type: "state_committed" as const }
+      : { type: "signal_committed" as const, signalId: pending[index++] };
+    const next = applyQuestEvent({
+      ...input,
+      state: prior.state,
+      snapshot: prior.session,
+      advancesTurn: false,
+      event,
+    });
+    events.push(next);
+    pending.push(...signals(next.flagChanges));
+    reevaluate = next.applied.length > 0;
+  }
+}
+
+function actionFlagChanges(
+  state: SessionState,
+  effects: readonly TurnEffect[],
+): Array<{ id: string; value: boolean }> {
+  const flags = { ...state.world.flags };
+  const changes: Array<{ id: string; value: boolean }> = [];
+  for (const effect of effects) {
+    if (effect.type !== "SET_FLAG") continue;
+    if (
+      typeof flags[effect.target] === "boolean" &&
+      flags[effect.target] !== effect.value
+    ) {
+      changes.push({ id: effect.target, value: effect.value });
+    }
+    flags[effect.target] = effect.value;
+  }
+  return changes;
+}
 
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
@@ -44,6 +140,7 @@ interface StoredRunFailure {
   message: string;
   detail?: string;
   textSample?: string;
+  textSampleTruncated?: boolean;
   responseBody?: string;
   errorName?: string;
   causeCode?: string;
@@ -55,46 +152,96 @@ interface StoredRunFailure {
 const CREDENTIAL_PATTERN =
   /(?:sk-(?:or-v1-|proj-)?[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g;
 
-function scrubbed(value: string, limit: number): string {
-  return value.replace(CREDENTIAL_PATTERN, "[redacted]").slice(0, limit);
+function scrubbed(value: string, limit: number, providerKey?: string): string {
+  const withoutKey = providerKey
+    ? value.split(providerKey).join("[redacted]")
+    : value;
+  return withoutKey.replace(CREDENTIAL_PATTERN, "[redacted]").slice(0, limit);
 }
 
-function errorForStorage(error: unknown): StoredRunFailure {
+function errorForStorage(
+  error: unknown,
+  providerKey?: string,
+): StoredRunFailure {
   if (error instanceof NarratorResponseError) {
+    const redactedText = scrubbed(
+      error.textSample,
+      Number.MAX_SAFE_INTEGER,
+      providerKey,
+    );
     return {
       code: "AI_RESPONSE_INVALID",
+      message: scrubbed(error.message, 1_000, providerKey),
+      ...(error.detail
+        ? { detail: scrubbed(error.detail, 1_000, providerKey) }
+        : {}),
+      ...(redactedText
+        ? {
+            textSample: redactedText.slice(0, 65_536),
+            ...(redactedText.length > 65_536
+              ? { textSampleTruncated: true }
+              : {}),
+          }
+        : {}),
+    };
+  }
+  if (error instanceof NarratorContentFilteredError) {
+    return {
+      code: "AI_CONTENT_BLOCKED",
+      message: scrubbed(error.message, 1_000, providerKey),
+    };
+  }
+  if (error instanceof NarratorTimeoutError) {
+    return {
+      code: "AI_TIMEOUT",
       message: error.message,
-      ...(error.detail ? { detail: error.detail.slice(0, 1_000) } : {}),
-      ...(error.textSample ? { textSample: error.textSample } : {}),
     };
   }
   if (error instanceof NarratorContextError) {
-    return { code: "CONTEXT_TOO_LARGE", message: error.message };
+    return {
+      code: "CONTEXT_TOO_LARGE",
+      message: scrubbed(error.message, 1_000, providerKey),
+    };
   }
   if (error instanceof ContextCacheError) {
-    return { code: "CONTEXT_CACHE_UNAVAILABLE", message: error.message };
+    return {
+      code: "CONTEXT_CACHE_UNAVAILABLE",
+      message: scrubbed(error.message, 1_000, providerKey),
+    };
   }
   if (
     error instanceof Error &&
-    (error.name === "EngineError" || error.name === "WorldError")
+    (error.name === "EngineError" ||
+      error.name === "WorldError" ||
+      error.name === "QuestDomainError")
   ) {
-    return { code: "INVALID_PROPOSAL", message: error.message.slice(0, 500) };
+    return {
+      code: "INVALID_PROPOSAL",
+      message: scrubbed(error.message, 500, providerKey),
+    };
   }
   if (
     error instanceof Error &&
     /key belum dikonfigurasi/i.test(error.message)
   ) {
-    return { code: "PROVIDER_NOT_CONFIGURED", message: error.message };
+    return {
+      code: "PROVIDER_NOT_CONFIGURED",
+      message: scrubbed(error.message, 1_000, providerKey),
+    };
   }
   if (error instanceof Error && /profil ai/i.test(error.message)) {
-    return { code: "AI_PROFILE_REQUIRED", message: error.message };
+    return {
+      code: "AI_PROFILE_REQUIRED",
+      message: scrubbed(error.message, 1_000, providerKey),
+    };
   }
-  const message = error instanceof Error ? scrubbed(error.message, 300) : "";
+  const message =
+    error instanceof Error ? scrubbed(error.message, 300, providerKey) : "";
   const body =
     error instanceof Error &&
     "responseBody" in error &&
     typeof error.responseBody === "string"
-      ? scrubbed(error.responseBody, 800)
+      ? scrubbed(error.responseBody, 800, providerKey)
       : undefined;
   const details = {
     ...(message ? { detail: message } : {}),
@@ -190,7 +337,8 @@ export function startSessionRun(
     contextCache?: GeminiContextCache;
   },
 ): RunRecord {
-  const kind = input.work.kind;
+  const kind: RunKind =
+    input.work.kind === "quest_command" ? "turn" : input.work.kind;
   const existing = db.getRun(input.sessionId, input.requestId);
   if (existing) {
     const started = db.startRun({
@@ -255,6 +403,10 @@ async function runStarted(
       await commitItem(db, session, input.requestId, input.work.itemId);
       return;
     }
+    if (input.work.kind === "quest_command") {
+      commitQuestCommand(db, session, input.requestId, input.work.command);
+      return;
+    }
 
     const kind: NarratorKind = input.work.kind;
     const playerAction = input.work.kind === "turn" ? input.work.input : "";
@@ -267,6 +419,8 @@ async function runStarted(
     const worldMap = knowledge.worldMap;
     const movement = knowledge.movement;
     const attempts = new Map<number, string>();
+    const proposalState =
+      kind === "turn" ? db.getQuestSessionState(session.id) : undefined;
     const outcome = await runNarrator({
       session,
       history: knowledge.history,
@@ -280,6 +434,16 @@ async function runStarted(
       ...(movement ? { movement } : {}),
       lore: knowledge.lore,
       storySummaries: knowledge.storySummaries,
+      ...(proposalState &&
+      queuedProposalCount(proposalState) < MAX_QUEUED_PROPOSALS
+        ? {
+            questProposals: {
+              existingTitles: proposalState.definitions.map(
+                ({ title }) => title,
+              ),
+            },
+          }
+        : {}),
       effectContext: {
         ...(worldMap ? { worldMap } : {}),
         loreEntries: knowledge.lore,
@@ -348,7 +512,12 @@ async function runStarted(
     const now = new Date().toISOString();
     const turnId = randomUUID();
     const messages: Message[] = [];
+    let playerMessageId: string | undefined;
+    let turnActionEventId: string | undefined;
     let nextDefinitionSnapshot = session.definitionSnapshot;
+    let turnLifecycleTransitions: NonNullable<
+      typeof outcome.application
+    >["lifecycleTransitions"] = [];
     if (kind === "turn") {
       if (input.work.kind !== "turn" || !movement) {
         throw new Error("Aksi turn atau movement candidate tidak tersedia.");
@@ -357,6 +526,7 @@ async function runStarted(
       if (!applied) {
         throw new Error("Narrator did not validate turn effects.");
       }
+      turnLifecycleTransitions = applied.lifecycleTransitions;
       nextState = applied.state;
       nextDefinitionSnapshot = applied.definition ?? session.definitionSnapshot;
       const existingNpcIds = new Set(
@@ -397,8 +567,9 @@ async function runStarted(
         visibility: "private" as const,
         knownBy: recipients,
       };
+      playerMessageId = randomUUID();
       messages.push({
-        id: randomUUID(),
+        id: playerMessageId,
         sessionId: session.id,
         turnId,
         sequence: session.nextSequence,
@@ -445,6 +616,145 @@ async function runStarted(
       });
     }
 
+    const actionState = nextState;
+    const knownFactIds =
+      kind === "turn" ? db.getQuestKnownFactIds(session.id) : [];
+    const questState =
+      kind === "turn" ? db.getQuestSessionState(session.id) : undefined;
+    let quest =
+      questState && playerMessageId !== undefined
+        ? applyWorldAction({
+            sessionId: session.id,
+            game: nextDefinitionSnapshot,
+            state: nextState,
+            knownFactIds,
+            snapshot: questState,
+            worldMap,
+            action: { type: "player_action", messageId: playerMessageId },
+          })
+        : undefined;
+    if (quest) turnActionEventId = quest.eventRecord.eventId;
+    const questEvents = quest ? [quest] : [];
+    if (quest && turnLifecycleTransitions.length > 0) {
+      const parentEventId = quest.eventRecord.eventId;
+      for (const transition of turnLifecycleTransitions) {
+        const evaluationState = quest.state;
+        quest = applyQuestEvent({
+          sessionId: session.id,
+          game: nextDefinitionSnapshot,
+          state: evaluationState,
+          knownFactIds,
+          snapshot: quest.session,
+          worldMap,
+          advancesTurn: false,
+          event: {
+            type: "npc_lifecycle_changed",
+            parentEventId,
+            ...transition,
+          },
+        });
+        questEvents.push(quest);
+      }
+    }
+    if (quest && knowledge.principalNpcId) {
+      const state = quest.state;
+      quest = applyQuestEvent({
+        sessionId: session.id,
+        game: nextDefinitionSnapshot,
+        state,
+        knownFactIds,
+        snapshot: quest.session,
+        worldMap,
+        advancesTurn: false,
+        event: {
+          type: "dialogue_committed",
+          npcId: knowledge.principalNpcId,
+        },
+      });
+      questEvents.push(quest);
+    }
+    const cascadeBudget = { count: 0 };
+    appendFlagSignals(
+      actionFlagChanges(session.state, outcome.response.effects),
+      questEvents,
+      {
+        sessionId: session.id,
+        game: nextDefinitionSnapshot,
+        knownFactIds,
+        worldMap,
+      },
+      cascadeBudget,
+    );
+    quest = questEvents.at(-1);
+    if (outcome.response.questProposal) {
+      if (!quest || turnActionEventId === undefined) {
+        throw new Error("Quest proposal requires a turn quest state.");
+      }
+      const eventId = randomUUID();
+      const state = quest.state;
+      const definition = compileQuestProposal(outcome.response.questProposal, {
+        game: nextDefinitionSnapshot,
+        state,
+        worldMap,
+        ...(knowledge.principalNpcId === undefined
+          ? {}
+          : { proposerNpcId: knowledge.principalNpcId }),
+        eventId,
+        questIds: quest.session.definitions.map((entry) => entry.id),
+      });
+      assertProposalAllowed(quest.session, definition);
+      quest = applyQuestEvent({
+        sessionId: session.id,
+        game: nextDefinitionSnapshot,
+        state,
+        knownFactIds,
+        snapshot: quest.session,
+        worldMap,
+        advancesTurn: false,
+        event: {
+          type: "proposal",
+          definition,
+          actionEventId: turnActionEventId,
+          ...(knowledge.principalNpcId === undefined
+            ? {}
+            : { proposerNpcId: knowledge.principalNpcId }),
+          eventId,
+        },
+      });
+      const signalStart = questEvents.length;
+      questEvents.push(quest);
+      appendFlagSignals(
+        [],
+        questEvents,
+        {
+          sessionId: session.id,
+          game: nextDefinitionSnapshot,
+          knownFactIds,
+          worldMap,
+        },
+        cascadeBudget,
+        signalStart,
+      );
+      quest = questEvents.at(-1);
+    }
+    if (quest) {
+      nextState = quest.state;
+      const appliedQuestEffects = questEvents.flatMap(({ applied }) => applied);
+      if (appliedQuestEffects.length) {
+        messages.push({
+          id: randomUUID(),
+          sessionId: session.id,
+          turnId,
+          sequence: session.nextSequence + messages.length,
+          role: "SYSTEM_EVENT",
+          content: appliedQuestEffects.join(" | "),
+          visibility: "private",
+          knownBy: ["player"],
+          createdAt: now,
+        });
+      }
+    }
+
     const updatedSession = {
       ...withoutRevision(session),
       definitionSnapshot: nextDefinitionSnapshot,
@@ -454,6 +764,22 @@ async function runStarted(
     };
     db.commitRun(input.sessionId, input.requestId, {
       state: nextState,
+      ...(quest
+        ? {
+            quest: {
+              snapshot: quest.session,
+              actionState,
+              actor: "player",
+              visibility: "private",
+              knownBy: ["player"],
+              occurredAt: now,
+              eventRecords: questEvents.map(({ eventRecord }) => eventRecord),
+              outboxRecords: questEvents.flatMap(
+                ({ outboxRecords }) => outboxRecords,
+              ),
+            },
+          }
+        : {}),
       messages,
       ...(nextDefinitionSnapshot === session.definitionSnapshot
         ? {}
@@ -466,7 +792,7 @@ async function runStarted(
       },
     });
   } catch (error) {
-    const failure = errorForStorage(error);
+    const failure = errorForStorage(error, input.providerKey);
     if (
       failure.code === "RUN_FAILED" ||
       failure.code === "AI_PROVIDER_UNAVAILABLE" ||
@@ -528,11 +854,39 @@ async function commitItem(
     loreEntries,
     playerAction: `use ${item.name}`,
   });
+  const questState = db.getQuestSessionState(session.id);
+  const knownFactIds = db.getQuestKnownFactIds(session.id);
+  let quest = questState
+    ? applyWorldAction({
+        sessionId: session.id,
+        game: session.definitionSnapshot,
+        state: result.state,
+        knownFactIds,
+        snapshot: questState,
+        worldMap,
+        action: { type: "item_use", itemId },
+      })
+    : undefined;
+  const questEvents = quest ? [quest] : [];
+  appendFlagSignals(
+    actionFlagChanges(session.state, item.effects),
+    questEvents,
+    {
+      sessionId: session.id,
+      game: session.definitionSnapshot,
+      knownFactIds,
+      worldMap,
+    },
+    { count: 0 },
+  );
+  quest = questEvents.at(-1);
+  const nextState = quest?.state ?? result.state;
   const now = new Date().toISOString();
   const recipients = narratorParticipants(
-    { ...session, state: result.state },
+    { ...session, state: nextState },
     worldMap,
   );
+  const questApplied = questEvents.flatMap((entry) => entry.applied);
   const message: Message = {
     id: randomUUID(),
     sessionId: session.id,
@@ -546,15 +900,121 @@ async function commitItem(
     knownBy: recipients,
     createdAt: now,
   };
+  const messages: Message[] = [message];
+  if (questApplied.length) {
+    messages.push({
+      id: randomUUID(),
+      sessionId: session.id,
+      turnId: message.turnId,
+      sequence: session.nextSequence + 1,
+      role: "SYSTEM_EVENT",
+      content: questApplied.join(" | "),
+      visibility: "private",
+      knownBy: ["player"],
+      createdAt: now,
+    });
+  }
   const updatedSession = {
     ...withoutRevision(session),
-    state: result.state,
+    state: nextState,
+    nextSequence: session.nextSequence + messages.length,
+    updatedAt: now,
+  };
+  db.commitRun(session.id, requestId, {
+    state: nextState,
+    worldItemId: itemId,
+    ...(quest
+      ? {
+          quest: {
+            snapshot: quest.session,
+            actionState: result.state,
+            actor: "player",
+            visibility: "private",
+            knownBy: ["player"],
+            occurredAt: now,
+            eventRecords: questEvents.map((entry) => entry.eventRecord),
+            outboxRecords: questEvents.flatMap((entry) => entry.outboxRecords),
+          },
+        }
+      : {}),
+    messages,
+    result: {
+      session: { value: updatedSession, revision: session.revision + 1 },
+      messages,
+      choices: [],
+    },
+  });
+}
+
+function commitQuestCommand(
+  db: GameDatabase,
+  session: StoredSession,
+  requestId: string,
+  command: QuestCommand,
+): void {
+  const questState = db.getQuestSessionState(session.id);
+  const knownFactIds = db.getQuestKnownFactIds(session.id);
+  assertProposalCommandAllowed(questState, command);
+  let quest = applyWorldAction({
+    sessionId: session.id,
+    game: session.definitionSnapshot,
+    state: session.state,
+    knownFactIds,
+    snapshot: questState,
+    worldMap: db.getWorldMap(session),
+    action: { type: "quest_command", command },
+  });
+  const questEvents = [quest];
+  appendFlagSignals(
+    [],
+    questEvents,
+    {
+      sessionId: session.id,
+      game: session.definitionSnapshot,
+      knownFactIds,
+      worldMap: db.getWorldMap(session),
+    },
+    { count: 0 },
+  );
+  quest = questEvents[questEvents.length - 1];
+  const now = new Date().toISOString();
+  const message: Message = {
+    id: randomUUID(),
+    sessionId: session.id,
+    turnId: randomUUID(),
+    sequence: session.nextSequence,
+    role: "SYSTEM_EVENT",
+    content: [
+      command.type === "accept"
+        ? "Misi diterima."
+        : command.type === "abandon"
+          ? "Misi ditinggalkan."
+          : "Pihak misi diubah.",
+      ...questEvents.flatMap((entry) => entry.applied),
+    ].join(" | "),
+    visibility: "private",
+    knownBy: ["player"],
+    createdAt: now,
+  };
+  const updatedSession = {
+    ...withoutRevision(session),
+    state: quest.state,
     nextSequence: session.nextSequence + 1,
     updatedAt: now,
   };
   db.commitRun(session.id, requestId, {
-    state: result.state,
+    state: quest.state,
     messages: [message],
+    quest: {
+      snapshot: quest.session,
+      actionState: session.state,
+      actor: "player",
+      visibility: "private",
+      knownBy: ["player"],
+      occurredAt: now,
+      eventRecords: questEvents.map((entry) => entry.eventRecord),
+      outboxRecords: questEvents.flatMap((entry) => entry.outboxRecords),
+    },
     result: {
       session: { value: updatedSession, revision: session.revision + 1 },
       messages: [message],

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { createServer as createViteServer } from "vite";
 
@@ -14,7 +15,7 @@ const DESTINATION_LOCATION_ID = "loc:morroc";
 const DESTINATION_NPC_ID = "npc:morroc_guard";
 const MOVEMENT_ACTION = "Aku berangkat ke Morroc.";
 const PROVIDERS = [
-  { provider: "gemini", model: "gemini-2.5-flash" },
+  { provider: "gemini", model: "gemini-4-hydrogen" },
   { provider: "openrouter", model: "google/gemini-3.8-flash" },
 ];
 
@@ -25,28 +26,123 @@ class SmokeError extends Error {
   }
 }
 
-function safeMessage(value) {
-  return String(value ?? "Smoke step failed.")
-    .replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, "[redacted]")
-    .replace(/\bsk-(?:or-v1-)?[A-Za-z0-9_-]{16,}\b/g, "[redacted]")
-    .replace(/\b(Bearer\s+)[A-Za-z0-9._~+\/-]+=*/gi, "$1[redacted]")
-    .replace(
-      /\b(api[-_ ]?key|authorization|token)\b\s*[:=]\s*[^\s,;]+/gi,
-      "$1=[redacted]",
-    )
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 240);
+const allowed = (value, values) => (values.includes(value) ? value : "unknown");
+
+export function runDiagnostics(run, telemetry) {
+  const error = run?.error;
+  let body;
+  const messages = [];
+  try {
+    body = JSON.parse(error?.responseBody);
+    if (typeof body?.error?.message === "string")
+      messages.push(body.error.message);
+    if (typeof body?.error?.metadata?.raw === "string") {
+      body = JSON.parse(body.error.metadata.raw);
+      if (typeof body?.error?.message === "string")
+        messages.push(body.error.message);
+    }
+  } catch {
+    body = undefined;
+  }
+  const providerError = body?.error;
+  const reasons = Array.isArray(providerError?.details)
+    ? providerError.details.map((detail) => detail?.reason)
+    : [];
+  const messageCategories = [
+    ["parameters_json_schema", /\bparametersJsonSchema\b/i],
+    ["response_schema", /\bresponse[_ ]?schema\b/i],
+    ["json_schema", /\bjson[_ ]schema\b/i],
+    ["model_routing", /\b(model|routing|route|provider)\b/i],
+    [
+      "credential",
+      /\b(api[_ -]?key|credential|authentication|unauthorized)\b/i,
+    ],
+    [
+      "tool_mode",
+      /\b(function[_ ]?calling[_ ]?config|tool[_ ]?choice|tool[_ ]?mode|function[_ ]?calling[_ ]?mode)\b/i,
+    ],
+  ]
+    .filter(([, pattern]) => messages.some((message) => pattern.test(message)))
+    .map(([category]) => category);
+  const statusCode = error?.statusCode;
+  const events = Array.isArray(telemetry?.trace?.events)
+    ? telemetry.trace.events.filter((event) => event?.kind === "model")
+    : [];
+  return {
+    httpStatus:
+      Number.isInteger(statusCode) && statusCode >= 100 && statusCode <= 599
+        ? statusCode
+        : "unknown",
+    errorName: allowed(error?.errorName, [
+      "AI_APICallError",
+      "AI_NoObjectGeneratedError",
+      "Error",
+      "AbortError",
+      "TimeoutError",
+    ]),
+    providerStatus: allowed(providerError?.status, [
+      "INVALID_ARGUMENT",
+      "UNAUTHENTICATED",
+      "PERMISSION_DENIED",
+      "RESOURCE_EXHAUSTED",
+      "NOT_FOUND",
+      "INTERNAL",
+      "UNAVAILABLE",
+      "DEADLINE_EXCEEDED",
+    ]),
+    providerReason: reasons.includes("API_KEY_INVALID")
+      ? "API_KEY_INVALID"
+      : "unknown",
+    messageCategories: messageCategories.length
+      ? messageCategories
+      : ["unknown"],
+    modelEvents: events.map((event) => ({
+      attempt:
+        Number.isSafeInteger(event.attempt) &&
+        event.attempt > 0 &&
+        event.attempt <= 100
+          ? event.attempt
+          : "unknown",
+      phase: allowed(event.phase, ["initial", "repair"]),
+      status: allowed(event.status, ["started", "succeeded", "failed"]),
+      outputMode: allowed(event.outputMode, [
+        "structured",
+        "legacy",
+        "legacy_fallback",
+      ]),
+      classification: allowed(event.classification, [
+        "schema_invalid",
+        "json_syntax_invalid",
+        "response_schema_invalid",
+        "tool_input_invalid",
+        "tool_name_unknown",
+        "tool_arguments_invalid",
+        "tool_unavailable",
+        "effect_id_invalid",
+        "domain_rejected",
+        "content_filtered",
+        "output_truncated",
+        "timeout",
+        "provider_incompatible",
+        "provider_error",
+      ]),
+      finishReason: allowed(event.finishReason, [
+        "stop",
+        "length",
+        "content-filter",
+        "tool-calls",
+        "error",
+        "other",
+      ]),
+    })),
+  };
 }
 
 function toError(error) {
   if (!(error instanceof SmokeError)) {
     return { code: "SMOKE_ERROR", message: "Provider smoke step failed." };
   }
-  return {
-    code: error.code.replace(/[^A-Z0-9_-]/gi, "_").slice(0, 80),
-    message: safeMessage(error.message),
-  };
+  return { code: error.code, message: error.message };
 }
 
 async function api(
@@ -83,12 +179,7 @@ async function api(
     );
   }
   if (!response.ok) {
-    throw new SmokeError(
-      typeof payload?.code === "string" ? payload.code : "LOCAL_API_ERROR",
-      typeof payload?.message === "string"
-        ? payload.message
-        : "Local smoke API request failed.",
-    );
+    throw new SmokeError("LOCAL_API_ERROR", "Local smoke API request failed.");
   }
   return payload;
 }
@@ -216,14 +307,7 @@ function requireSucceeded(run) {
     );
   }
   if (run.status !== "succeeded") {
-    throw new SmokeError(
-      typeof run.error?.code === "string"
-        ? run.error.code
-        : `RUN_${run.status.toUpperCase()}`,
-      typeof run.error?.message === "string"
-        ? run.error.message
-        : `Provider run ended with status ${run.status}.`,
-    );
+    throw new SmokeError("RUN_FAILED", "Provider run did not succeed.");
   }
 }
 
@@ -280,7 +364,11 @@ async function startAndPollRun(
       }
     }
 
-    appendStep(report, name, run.status);
+    appendStep(
+      report,
+      name,
+      allowed(run.status, ["running", "succeeded", "failed"]),
+    );
     return { requestId, run };
   } catch (error) {
     appendStep(report, name, "failed");
@@ -288,7 +376,7 @@ async function startAndPollRun(
   }
 }
 
-async function runProvider(base, provider, pack, fixture) {
+async function runProvider(base, database, provider, pack, fixture) {
   const startedAt = performance.now();
   const report = {
     provider: provider.provider,
@@ -296,6 +384,7 @@ async function runProvider(base, provider, pack, fixture) {
     status: "NOT VERIFIED",
     steps: [],
     usage: { opening: null, movement: null },
+    diagnostics: { opening: null, movement: null },
     elapsedMs: 0,
     error: null,
   };
@@ -313,6 +402,7 @@ async function runProvider(base, provider, pack, fixture) {
       api(base, "/sessions/start", {
         method: "POST",
         body: {
+          requestId: randomUUID(),
           definition,
           ai: { provider: provider.provider, model: provider.model },
         },
@@ -407,6 +497,14 @@ async function runProvider(base, provider, pack, fixture) {
   if (sessionId) {
     for (const key of ["opening", "movement"]) {
       if (!runIds[key]) continue;
+      try {
+        report.diagnostics[key] = runDiagnostics(
+          database.getRun(sessionId, runIds[key]),
+          database.getContextTelemetry(sessionId, runIds[key]),
+        );
+      } catch {
+        report.diagnostics[key] = runDiagnostics(undefined, undefined);
+      }
       try {
         const query = new URLSearchParams({ requestId: runIds[key] });
         report.usage[key] = await api(
@@ -575,11 +673,20 @@ async function main() {
             status: "NOT VERIFIED",
             steps: [{ name: sharedFailureStep, status: "failed" }],
             usage: { opening: null, movement: null },
+            diagnostics: { opening: null, movement: null },
             elapsedMs: 0,
             error: sharedFailure,
           });
         } else {
-          reports.push(await runProvider(base, provider, pack, fixture));
+          reports.push(
+            await runProvider(
+              base,
+              resources.database,
+              provider,
+              pack,
+              fixture,
+            ),
+          );
         }
       }
       output = {
@@ -602,4 +709,9 @@ async function main() {
   if (output.status !== "VERIFIED") process.exitCode = 1;
 }
 
-await main();
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  await main();
+}

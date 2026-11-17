@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { createServer as createViteServer } from "vite";
 
@@ -314,6 +315,7 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
   const startedResponse = await fetch(
     `${base}/sessions/start`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       definition,
       ai: { provider: "gemini", model: "gemini-test" },
     }),
@@ -483,6 +485,8 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
   });
   assert.equal(worldResponse.status, 200);
   const world = await worldResponse.json();
+  assert.equal(world.revision, playerSession.revision);
+  assert.equal(world.revision, rawSession.revision);
   assert.equal(world.location.id, "loc:prontera");
   assert.equal(world.location.name, "Prontera");
   assert.ok(world.people.some((person) => person.id === "npc:prontera_guard"));
@@ -549,6 +553,17 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
   );
   assert.equal(openedWorldResponse.status, 200);
   const openedWorld = await openedWorldResponse.json();
+  assert.equal(openedWorld.revision, rawSession.revision);
+  assert.notEqual(openedWorld.revision, playerSession.revision);
+  const refreshedSessionResponse = await fetch(
+    `${base}/sessions/${sessionId}`,
+    {
+      headers: { Origin: "http://127.0.0.1:5173" },
+    },
+  );
+  assert.equal(refreshedSessionResponse.status, 200);
+  const refreshedSession = await refreshedSessionResponse.json();
+  assert.equal(openedWorld.revision, refreshedSession.revision);
   assert.ok(
     openedWorld.locations.some((location) => location.id === "test:gated-yard"),
   );
@@ -615,19 +630,23 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
     headers: { Origin: "http://127.0.0.1:5173" },
   });
   assert.equal(saveResponse.status, 200);
-  const v2Bundle = await saveResponse.json();
-  assert.equal(v2Bundle.version, 2);
-  assert.deepEqual(v2Bundle.game.lorebookRefs, definition.lorebookRefs);
+  const loreBundle = await saveResponse.json();
+  assert.equal(loreBundle.version, 4);
   assert.ok(
-    v2Bundle.session.worldMap.locations.some(
+    loreBundle.worldEvents.events.some((event) => event.runId === gateRunId),
+  );
+  assert.deepEqual(loreBundle.game.lorebookRefs, definition.lorebookRefs);
+  assert.ok(
+    loreBundle.session.worldMap.locations.some(
       (location) => location.id === "loc:prontera",
     ),
   );
-  assert.equal(v2Bundle.loreDependencies.length, 1);
+  assert.equal(loreBundle.loreDependencies.length, 1);
 
   const plainStartedResponse = await fetch(
     `${base}/sessions/start`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       definition: plainGame("api-no-lore"),
       ai: { provider: "gemini", model: "gemini-test" },
     }),
@@ -662,7 +681,7 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
   );
   assert.equal(restoreResponse.status, 204);
   assert.equal(ref.current.getGame("after-api-backup"), undefined);
-  assert.equal(ref.current.exportSave(sessionId).version, 2);
+  assert.equal(ref.current.exportSave(sessionId).version, 4);
   assert.ok(ref.current.getWorldMap(ref.current.getSession(sessionId)));
 
   const emptyDirectory = mkdtempSync(
@@ -688,7 +707,7 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
   const emptyBase = `http://127.0.0.1:${emptyServer.address().port}/api`;
   const missingDependencyResponse = await fetch(
     `${emptyBase}/saves`,
-    json("POST", v2Bundle),
+    json("POST", loreBundle),
   );
   assert.equal(missingDependencyResponse.status, 409);
   assert.equal(
@@ -697,6 +716,122 @@ test("HTTP lore routes validate, paginate, preview, pin exact versions, and isol
   );
   assert.equal(emptyRef.current.listGames().length, 0);
 });
+test("saved-world starts deduplicate concurrent requests and replay lost responses", async (t) => {
+  const { base, database, json } = await openApi(t);
+  const definition = plainGame("saved-start-receipts");
+  const createdResponse = await fetch(
+    `${base}/games`,
+    json("POST", { definition }),
+  );
+  assert.equal(createdResponse.status, 201);
+  const created = await createdResponse.json();
+  const url = `${base}/games/${definition.id}/sessions`;
+  const payload = {
+    requestId: crypto.randomUUID(),
+    expectedGameRevision: created.revision,
+    name: "First intent",
+    ai: { provider: "gemini", model: "gemini-test" },
+  };
+  const start = (body) => fetch(url, json("POST", body));
+
+  const responses = await Promise.all([start(payload), start(payload)]);
+  assert.deepEqual(
+    responses.map((response) => response.status),
+    [201, 201],
+  );
+  const [first, concurrentReplay] = await Promise.all(
+    responses.map((response) => response.json()),
+  );
+  assert.equal(concurrentReplay.value.id, first.value.id);
+  assert.deepEqual(concurrentReplay, first);
+  assert.deepEqual(
+    database.listSessions(definition.id).map((session) => session.id),
+    [first.value.id],
+  );
+
+  const conflict = await start({ ...payload, name: "Changed intent" });
+  assert.equal(conflict.status, 409);
+  const error = await conflict.json();
+  assert.equal(error.code, "START_REQUEST_CONFLICT");
+  assert.equal(error.retryable, false);
+  assert.deepEqual(
+    database.listSessions(definition.id).map((session) => session.id),
+    [first.value.id],
+  );
+
+  const distinct = {
+    ...payload,
+    requestId: crypto.randomUUID(),
+    name: "Second intent",
+  };
+  const lostResponse = await start(distinct);
+  assert.equal(lostResponse.status, 201);
+  await lostResponse.body.cancel();
+  const afterLostResponse = database.listSessions(definition.id);
+  assert.equal(afterLostResponse.length, 2);
+  const secondId = afterLostResponse.find(
+    (session) => session.id !== first.value.id,
+  )?.id;
+  assert.ok(secondId);
+
+  const replay = await start(distinct);
+  assert.equal(replay.status, 201);
+  assert.equal((await replay.json()).value.id, secondId);
+  assert.deepEqual(
+    new Set(database.listSessions(definition.id).map((session) => session.id)),
+    new Set([first.value.id, secondId]),
+  );
+  assert.equal(database.listSessions(definition.id).length, 2);
+});
+
+test("definition starts roll back writes and retry idempotently over HTTP", async (t) => {
+  let sqlite;
+  t.after(() => sqlite?.close());
+  const { base, ref, json } = await openApi(t);
+  sqlite = new DatabaseSync(ref.path);
+  const counts = () =>
+    [
+      "games",
+      "sessions",
+      "session_start_requests",
+      "session_start_results",
+    ].map(
+      (table) =>
+        sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count,
+    );
+  const payload = {
+    requestId: crypto.randomUUID(),
+    definition: plainGame("draft-start-rollback"),
+    ai: { provider: "gemini", model: "gemini-test" },
+  };
+  const start = (body) => fetch(`${base}/sessions/start`, json("POST", body));
+
+  sqlite.exec(`
+    CREATE TRIGGER fail_start_result BEFORE INSERT ON session_start_results
+    BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END
+  `);
+  const failed = await start(payload);
+  assert.equal(failed.status, 500);
+  assert.deepEqual(counts(), [0, 0, 0, 0]);
+
+  sqlite.exec("DROP TRIGGER fail_start_result");
+  const responses = await Promise.all([start(payload), start(payload)]);
+  assert.deepEqual(
+    responses.map((response) => response.status),
+    [201, 201],
+  );
+  const [first, replay] = await Promise.all(
+    responses.map((response) => response.json()),
+  );
+  assert.deepEqual(replay, first);
+  assert.deepEqual(counts(), [1, 1, 1, 1]);
+
+  const conflict = await start({ ...payload, name: "Changed intent" });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).code, "START_REQUEST_CONFLICT");
+  assert.deepEqual(counts(), [1, 1, 1, 1]);
+});
+
 test("session management routes start saved worlds, persist metadata, duplicate worlds, and summarize visible turns", async (t) => {
   const { base, database, json } = await openApi(t);
   database.importLorebook(lorebook);
@@ -717,6 +852,7 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const savedStartResponse = await fetch(
     `${base}/games/${definition.id}/sessions`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       expectedGameRevision: created.revision,
       name: "  Coastal letter  ",
       profileId: profile.id,
@@ -735,6 +871,7 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const draftStartResponse = await fetch(
     `${base}/sessions/start`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       definition: plainGame("draft-name-game"),
       ai: { provider: "gemini", model: "gemini-test" },
       name: "  Draft named  ",
@@ -749,6 +886,7 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const invalidStart = await fetch(
     `${base}/games/${definition.id}/sessions`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       expectedGameRevision: created.revision,
       ai: { provider: "gemini", model: "gemini-test" },
       profileId: profile.id,
@@ -759,6 +897,7 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const customStart = await fetch(
     `${base}/games/${definition.id}/sessions`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       expectedGameRevision: created.revision,
       ai: { provider: "custom", model: "custom-test" },
     }),
@@ -768,6 +907,7 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const staleStart = await fetch(
     `${base}/games/${definition.id}/sessions`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       expectedGameRevision: created.revision + 1,
       ai: { provider: "gemini", model: "gemini-test" },
     }),
@@ -776,6 +916,7 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const missingProfile = await fetch(
     `${base}/games/${definition.id}/sessions`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       expectedGameRevision: created.revision,
       profileId: "missing-profile",
     }),
@@ -1079,5 +1220,5 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   const health = await fetch(`${base}/health`, {
     headers: { Origin: "http://127.0.0.1:5173" },
   });
-  assert.equal((await health.json()).schemaVersion, 5);
+  assert.equal((await health.json()).schemaVersion, 12);
 });

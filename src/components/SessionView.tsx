@@ -2,9 +2,11 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   beginOpening,
+  commandSessionQuest,
   exportSave,
   getRun,
   getSession,
+  getSessionQuests,
   getSessionWorld,
   importSave,
   listMessages,
@@ -12,12 +14,19 @@ import {
   submitTurn,
   useItem,
   type PlayerItemEffect,
+  type QuestCommand,
   type RunRecord,
+  type SessionQuest,
+  type SessionQuestList,
   type SessionSummaryRecord,
   type SessionWorldView,
 } from "../api";
 import { StoryMarkdown } from "./StoryMarkdown";
-import { latestSceneMessages, messageAuthor } from "../session-view-model";
+import {
+  currentSessionLoad,
+  latestSceneMessages,
+  messageAuthor,
+} from "../session-view-model";
 import FieldNotesPanel, { type FieldNoteCategory } from "./FieldNotesPanel";
 import { createUuid } from "../../shared/uuid";
 import type { Choice } from "../../shared/engine.js";
@@ -45,7 +54,7 @@ interface SessionViewProps {
   onTextSizeChange: (size: "normal" | "large") => void;
 }
 
-type RunKind = "opening" | "turn" | "choices" | "item";
+type RunKind = "opening" | "turn" | "choices" | "item" | "quest";
 
 interface BoundChoices {
   list: Choice[];
@@ -58,9 +67,10 @@ interface StoredRun {
   expectedRevision: number;
   input?: string;
   itemId?: string;
+  questCommand?: QuestCommand;
 }
 
-const RUN_KINDS: RunKind[] = ["opening", "turn", "choices", "item"];
+const RUN_KINDS: RunKind[] = ["opening", "turn", "choices", "item", "quest"];
 
 function runStorageKey(sessionId: string, kind: RunKind): string {
   return `fworld:run:${encodeURIComponent(sessionId)}:${kind}`;
@@ -89,6 +99,33 @@ function isChoiceList(value: unknown): value is Choice[] {
   return Array.isArray(value) && value.length <= 3 && value.every(isChoice);
 }
 
+function isQuestCommand(value: unknown): value is QuestCommand {
+  if (!isObject(value)) return false;
+  switch (value.type) {
+    case "accept":
+    case "abandon":
+      return (
+        typeof value.questId === "string" &&
+        value.questId.trim() !== "" &&
+        Object.keys(value).every((key) => key === "type" || key === "questId")
+      );
+    case "switch_side":
+      return (
+        typeof value.fromQuestId === "string" &&
+        value.fromQuestId.trim() !== "" &&
+        typeof value.toQuestId === "string" &&
+        value.toQuestId.trim() !== "" &&
+        value.fromQuestId !== value.toQuestId &&
+        Object.keys(value).every(
+          (key) =>
+            key === "type" || key === "fromQuestId" || key === "toQuestId",
+        )
+      );
+    default:
+      return false;
+  }
+}
+
 function readCachedChoices(sessionId: string): BoundChoices | null {
   try {
     if (typeof sessionStorage === "undefined") return null;
@@ -115,14 +152,32 @@ function readPendingRun(sessionId: string): StoredRun | null {
     for (const kind of RUN_KINDS) {
       const raw = sessionStorage.getItem(runStorageKey(sessionId, kind));
       if (!raw) continue;
-      const stored = JSON.parse(raw) as Partial<StoredRun>;
+      const stored: unknown = JSON.parse(raw);
       if (
-        stored.kind === kind &&
-        typeof stored.requestId === "string" &&
-        typeof stored.expectedRevision === "number"
+        !isObject(stored) ||
+        stored.kind !== kind ||
+        typeof stored.requestId !== "string" ||
+        typeof stored.expectedRevision !== "number" ||
+        !Number.isSafeInteger(stored.expectedRevision)
       ) {
-        return stored as StoredRun;
+        continue;
       }
+      if (kind === "quest") {
+        if (!isQuestCommand(stored.questCommand)) continue;
+        return {
+          kind,
+          requestId: stored.requestId,
+          expectedRevision: stored.expectedRevision,
+          questCommand: stored.questCommand,
+        };
+      }
+      return {
+        kind,
+        requestId: stored.requestId,
+        expectedRevision: stored.expectedRevision,
+        ...(typeof stored.input === "string" ? { input: stored.input } : {}),
+        ...(typeof stored.itemId === "string" ? { itemId: stored.itemId } : {}),
+      };
     }
   } catch {
     return null;
@@ -170,6 +225,46 @@ function itemStatus(item: ItemDefinition, quantity: number): string {
   return item.consumable ? "Consumable" : "Permanent";
 }
 
+function questStatusLabel(status: SessionQuest["status"]): string {
+  switch (status) {
+    case "locked":
+      return "Terkunci";
+    case "available":
+      return "Tersedia";
+    case "active":
+      return "Aktif";
+    case "completed":
+      return "Selesai";
+    case "failed":
+      return "Gagal";
+    case "abandoned":
+      return "Ditinggalkan";
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+function questStageStatusLabel(
+  status: SessionQuest["stages"][number]["status"],
+): string {
+  switch (status) {
+    case "locked":
+      return "Terkunci";
+    case "active":
+      return "Berjalan";
+    case "completed":
+      return "Selesai";
+    case "skipped":
+      return "Dilewati";
+    default: {
+      const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
 export default function SessionView({
   sessionId,
   onBack,
@@ -181,7 +276,9 @@ export default function SessionView({
 }: SessionViewProps) {
   const [record, setRecord] = useState<SessionSummaryRecord | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
-  const [worldView, setWorldView] = useState<SessionWorldView | null>(null);
+  const [loadedWorldView, setWorldView] = useState<SessionWorldView | null>(
+    null,
+  );
   const [worldError, setWorldError] = useState<string | null>(null);
   const [nextBeforeSequence, setNextBeforeSequence] = useState<number | null>(
     null,
@@ -192,6 +289,13 @@ export default function SessionView({
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [questList, setQuestList] = useState<SessionQuestList | null>(null);
+  const [questLoading, setQuestLoading] = useState(true);
+  const [questError, setQuestError] = useState<string | null>(null);
+  const [questNotice, setQuestNotice] = useState<{
+    kind: "status" | "error";
+    message: string;
+  } | null>(null);
   const [notesCategory, setNotesCategory] =
     useState<FieldNoteCategory>("player");
   const [notesOpen, setNotesOpen] = useState(false);
@@ -214,10 +318,12 @@ export default function SessionView({
   const overflowRef = useRef<HTMLDetailsElement>(null);
   const storyRef = useRef<HTMLDivElement>(null);
   const suggestionsRef = useRef<HTMLElement>(null);
+  const questRequestRef = useRef(0);
+  const loadRequestRef = useRef(0);
 
   useEffect(() => {
-    if (error) errorRef.current?.focus();
-  }, [error]);
+    if (error && !notesOpen) errorRef.current?.focus();
+  }, [error, notesOpen]);
   useEffect(() => {
     if (!focusMode || notesOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -256,30 +362,68 @@ export default function SessionView({
     }
   }
 
+  const loadQuests = useCallback(async (): Promise<SessionQuestList | null> => {
+    const request = ++questRequestRef.current;
+    setQuestLoading(true);
+    setQuestList(null);
+    setQuestError(null);
+    setQuestNotice(null);
+    try {
+      const loaded = await getSessionQuests(sessionId);
+      if (request !== questRequestRef.current) return null;
+      setQuestList(loaded);
+      return loaded;
+    } catch (error) {
+      if (request === questRequestRef.current) {
+        setQuestError(errorText(error, "Daftar misi gagal dimuat."));
+      }
+      return null;
+    } finally {
+      if (request === questRequestRef.current) setQuestLoading(false);
+    }
+  }, [sessionId]);
+
   const load = useCallback(async () => {
+    const request = ++loadRequestRef.current;
+    setWorldView(null);
+    setWorldError(null);
     setLoading(true);
     try {
       const [loadedSession, history] = await Promise.all([
         getSession(sessionId),
         listMessages(sessionId),
       ]);
+      if (request !== loadRequestRef.current) return null;
       setRecord(loadedSession);
       setMessages(history.messages);
       setNextBeforeSequence(history.nextBeforeSequence);
       setLoadError(null);
       try {
-        setWorldView(await getSessionWorld(sessionId));
-        setWorldError(null);
+        const world = await getSessionWorld(sessionId);
+        if (request === loadRequestRef.current) {
+          setWorldView(world);
+          setWorldError(null);
+        }
       } catch (error) {
-        setWorldView(null);
-        setWorldError(errorText(error, "Data dunia sesi gagal dimuat."));
+        if (request === loadRequestRef.current) {
+          setWorldView(null);
+          setWorldError(errorText(error, "Data dunia sesi gagal dimuat."));
+        }
       }
-      return loadedSession;
+      return currentSessionLoad(
+        { session: loadedSession, request },
+        request,
+        loadRequestRef.current,
+      );
     } catch (error) {
-      setLoadError(errorText(error, "Session gagal dimuat."));
+      if (request !== loadRequestRef.current) return null;
+      if (request === loadRequestRef.current) {
+        setLoadError(errorText(error, "Session gagal dimuat."));
+        setWorldError(errorText(error, "Data sesi gagal dimuat."));
+      }
       throw error;
     } finally {
-      setLoading(false);
+      if (request === loadRequestRef.current) setLoading(false);
     }
   }, [sessionId]);
 
@@ -300,8 +444,14 @@ export default function SessionView({
   }
 
   useEffect(() => {
-    void load();
+    void load().catch(() => {});
+    return () => {
+      loadRequestRef.current++;
+    };
   }, [load]);
+  useEffect(() => {
+    void loadQuests();
+  }, [loadQuests]);
 
   const session = record?.value;
 
@@ -326,6 +476,16 @@ export default function SessionView({
             run.requestId,
             run.expectedRevision,
           );
+        case "quest": {
+          if (!run.questCommand)
+            throw new Error("Perintah misi tidak tersedia.");
+          return commandSessionQuest(
+            sessionId,
+            run.requestId,
+            run.expectedRevision,
+            run.questCommand,
+          );
+        }
       }
     },
     [sessionId],
@@ -370,7 +530,14 @@ export default function SessionView({
           clearPendingRun(sessionId, stored);
           setPendingRun(null);
           setChoices(null);
-          await load().catch(() => {});
+          await Promise.all([load().catch(() => {}), loadQuests()]);
+          if (stored.kind === "quest") {
+            setQuestNotice({
+              kind: "error",
+              message:
+                "Sesi berubah sebelum perintah misi diterapkan. Daftar misi dimuat ulang.",
+            });
+          }
           setError(
             `Data berubah di backend. Data terbaru dimuat ulang: ${errorText(error, "Konflik data.")}`,
           );
@@ -379,6 +546,13 @@ export default function SessionView({
           setError(
             `Status run belum diketahui. ID yang sama tetap disimpan: ${errorText(error, "Backend tidak tersedia.")}`,
           );
+          if (stored.kind === "quest") {
+            setQuestNotice({
+              kind: "error",
+              message:
+                "Status perintah misi belum diketahui. Periksa lagi status run sebelum mencoba tindakan lain.",
+            });
+          }
         }
         busyRef.current = false;
         setBusy(false);
@@ -388,16 +562,83 @@ export default function SessionView({
       clearPendingRun(sessionId, stored);
       setPendingRun(null);
       setRetryAction(null);
-      let latest: SessionSummaryRecord | null = null;
+      let loaded: { session: SessionSummaryRecord; request: number } | null;
       try {
-        latest = await load();
+        loaded = await load();
       } catch (error) {
+        const request = loadRequestRef.current;
+        const questsLoaded = await loadQuests();
+        if (request !== loadRequestRef.current) {
+          busyRef.current = false;
+          setBusy(false);
+          return run.status === "succeeded";
+        }
+        if (stored.kind === "quest") {
+          setQuestNotice({
+            kind: "error",
+            message: questsLoaded
+              ? "Run selesai, tetapi data sesi gagal dimuat. Daftar misi diperbarui."
+              : "Run selesai, tetapi data sesi dan misi gagal dimuat.",
+          });
+        }
         setError(
           `Run selesai (${run.status}), tetapi data terbaru gagal dimuat: ${errorText(error, "Backend tidak tersedia.")}`,
         );
         busyRef.current = false;
         setBusy(false);
         return run.status === "succeeded";
+      }
+      if (!loaded || loaded.request !== loadRequestRef.current) {
+        if (run.status !== "succeeded") {
+          setError(
+            run.error
+              ? `${run.error.code}: ${run.error.message}`
+              : `Run ${run.status}.`,
+          );
+        }
+        busyRef.current = false;
+        setBusy(false);
+        return run.status === "succeeded";
+      }
+      const latest = loaded.session;
+      const refreshedQuests = await loadQuests();
+      if (loaded.request !== loadRequestRef.current) {
+        if (run.status !== "succeeded") {
+          setError(
+            run.error
+              ? `${run.error.code}: ${run.error.message}`
+              : `Run ${run.status}.`,
+          );
+        }
+        busyRef.current = false;
+        setBusy(false);
+        return run.status === "succeeded";
+      }
+      const questsReconciled =
+        refreshedQuests !== null &&
+        refreshedQuests.revision === latest.revision;
+      const questRefreshMessage =
+        refreshedQuests === null
+          ? "Daftar misi gagal dimuat. Coba muat ulang misi."
+          : "Daftar misi belum cocok dengan revisi sesi.";
+      if (stored.kind === "quest") {
+        const succeeded = run.status === "succeeded";
+        const failureMessage = run.error
+          ? `${run.error.code}: ${run.error.message}`
+          : `Run ${run.status}.`;
+        const message = succeeded
+          ? questsReconciled
+            ? "Perintah misi selesai; daftar misi diperbarui."
+            : questRefreshMessage
+          : `Perintah misi gagal: ${failureMessage} ${
+              questsReconciled
+                ? "Daftar misi dimuat ulang."
+                : questRefreshMessage
+            }`;
+        setQuestNotice({
+          kind: succeeded && questsReconciled ? "status" : "error",
+          message,
+        });
       }
       if (run.status !== "succeeded") {
         setChoices(null);
@@ -406,7 +647,7 @@ export default function SessionView({
             ? `${run.error.code}: ${run.error.message}`
             : `Run ${run.status}.`,
         );
-        if (stored.kind !== "item") {
+        if (stored.kind !== "item" && stored.kind !== "quest") {
           const requestId = createRunRequestId();
           if (requestId) {
             setRetryAction({
@@ -461,14 +702,16 @@ export default function SessionView({
             ? "Scene awal tersimpan."
             : stored.kind === "item"
               ? "Item digunakan."
-              : "Turn tersimpan.",
+              : stored.kind === "quest"
+                ? "Misi diperbarui."
+                : "Turn tersimpan.",
         );
       }
       busyRef.current = false;
       setBusy(false);
       return true;
     },
-    [callRun, load, sessionId],
+    [callRun, load, loadQuests, sessionId],
   );
 
   useEffect(() => {
@@ -521,7 +764,12 @@ export default function SessionView({
 
   async function startRun(
     kind: RunKind,
-    data: { input?: string; itemId?: string; expectedRevision?: number },
+    data: {
+      input?: string;
+      itemId?: string;
+      questCommand?: QuestCommand;
+      expectedRevision?: number;
+    },
   ) {
     if (busyRef.current || pendingRun) return false;
     const requestId = createRunRequestId();
@@ -532,6 +780,9 @@ export default function SessionView({
       expectedRevision: data.expectedRevision ?? sessionRevision,
       ...(data.input === undefined ? {} : { input: data.input }),
       ...(data.itemId === undefined ? {} : { itemId: data.itemId }),
+      ...(data.questCommand === undefined
+        ? {}
+        : { questCommand: data.questCommand }),
     };
     return executeRun(stored, false);
   }
@@ -552,6 +803,73 @@ export default function SessionView({
   function handleUseItem(itemId: string) {
     if (busyRef.current) return;
     return startRun("item", { itemId });
+  }
+
+  async function reloadQuestData() {
+    let loaded: { session: SessionSummaryRecord; request: number } | null =
+      null;
+    let sessionError: string | null = null;
+    try {
+      loaded = await load();
+      if (!loaded) return;
+    } catch (error) {
+      sessionError = errorText(error, "Sesi gagal dimuat.");
+      loaded = null;
+    }
+    const request = loadRequestRef.current;
+    const refreshedQuests = await loadQuests();
+    if (request !== loadRequestRef.current) return;
+    if (sessionError) {
+      setQuestNotice({
+        kind: "error",
+        message: `Data sesi gagal dimuat: ${sessionError}`,
+      });
+    } else if (
+      !loaded ||
+      refreshedQuests === null ||
+      refreshedQuests.revision !== loaded.session.revision
+    ) {
+      setQuestNotice({
+        kind: "error",
+        message: "Daftar misi belum cocok dengan revisi sesi.",
+      });
+    } else {
+      setQuestNotice({
+        kind: "status",
+        message: "Daftar misi dimuat ulang.",
+      });
+    }
+  }
+
+  async function handleQuestCommand(command: QuestCommand) {
+    if (!record || !questList || questList.revision !== record.revision) {
+      setQuestNotice({
+        kind: "error",
+        message: "Daftar misi belum sesuai dengan sesi. Muat ulang misi.",
+      });
+      void reloadQuestData();
+      return;
+    }
+    if (busyRef.current || pendingRun) return;
+    setQuestNotice({
+      kind: "status",
+      message: "Perintah misi sedang diproses.",
+    });
+    const succeeded = await startRun("quest", {
+      questCommand: command,
+      expectedRevision: questList.revision,
+    });
+    if (!succeeded && !busyRef.current) {
+      setQuestNotice((current) =>
+        current?.message === "Perintah misi sedang diproses."
+          ? {
+              kind: "error",
+              message:
+                "Perintah misi tidak dapat dimulai. Periksa pesan status di cerita.",
+            }
+          : current,
+      );
+    }
   }
 
   async function handleExport() {
@@ -580,7 +898,7 @@ export default function SessionView({
       onBack();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        await load().catch(() => {});
+        await reloadQuestData();
       }
       setError(errorText(err, "Import gagal."));
     }
@@ -641,11 +959,45 @@ export default function SessionView({
   const npcNames = Object.fromEntries(
     def.npcs.map((npc) => [npc.id, npc.name]),
   );
+  const worldView =
+    loadedWorldView?.revision === record.revision ? loadedWorldView : null;
+  const worldStale =
+    loadedWorldView !== null && loadedWorldView.revision !== record.revision;
   const locationLabel =
     worldView?.location?.name ??
     state.world.location ??
     "Lokasi belum ditentukan";
   const sessionTitle = def.title || "Sesi tanpa judul";
+  const questsCurrent =
+    questList !== null && questList.revision === record.revision;
+  const visibleQuests =
+    questList && questList.revision === record.revision
+      ? questList.quests.filter((quest) => quest.status !== "locked")
+      : [];
+  const questActionsDisabled =
+    busy || pendingRun !== null || questLoading || !questsCurrent;
+  const worldNotice = !worldView && (
+    <>
+      <p
+        className={worldError ? "error" : "hint"}
+        role={worldError ? "alert" : "status"}
+      >
+        {worldError ??
+          (worldStale
+            ? "Data dunia belum sesuai dengan revisi sesi."
+            : "Memuat data dunia…")}
+      </p>
+      {(worldError || worldStale) && (
+        <button
+          type="button"
+          onClick={() => void load().catch(() => {})}
+          disabled={busy || pendingRun !== null}
+        >
+          Muat ulang data dunia
+        </button>
+      )}
+    </>
+  );
   const noteSections = {
     player: (
       <section className="notes-category" aria-label="Profil pemain">
@@ -744,44 +1096,53 @@ export default function SessionView({
     people: (
       <section className="notes-category" aria-label="Karakter sekitar">
         <h3>Orang di sekitar</h3>
-        {(worldView?.people.length ?? 0) === 0 && (
-          <p className="hint">Tidak ada karakter yang hadir di lokasi ini.</p>
-        )}
-        {worldView?.people.map((person) => (
-          <article key={person.id} className="person-row">
-            <div className="person-head">
-              <div className="avatar" aria-hidden="true">
-                {person.name.trim().slice(0, 1).toUpperCase() || "?"}
-              </div>
-              <div className="person-copy">
-                <h3>{person.name}</h3>
-                {person.role && <p className="hint">Peran: {person.role}</p>}
-              </div>
-            </div>
-            {person.description && <p>{person.description}</p>}
-            {person.relationships.length > 0 && (
-              <div className="stat-list">
-                {person.relationships.map((relationship) => (
-                  <div key={relationship.id} className="stat-row">
-                    <div className="row">
-                      <span>{relationship.name}</span>
-                      <strong>
-                        {relationship.value} ({relationship.min}–
-                        {relationship.max})
-                      </strong>
-                    </div>
-                    <meter
-                      min={relationship.min}
-                      max={relationship.max}
-                      value={relationship.value}
-                      aria-label={`${relationship.name}: ${relationship.value} (${relationship.min}–${relationship.max})`}
-                    />
-                  </div>
-                ))}
-              </div>
+        {worldNotice}
+        {worldView && (
+          <>
+            {(worldView?.people.length ?? 0) === 0 && (
+              <p className="hint">
+                Tidak ada karakter yang hadir di lokasi ini.
+              </p>
             )}
-          </article>
-        ))}
+            {worldView?.people.map((person) => (
+              <article key={person.id} className="person-row">
+                <div className="person-head">
+                  <div className="avatar" aria-hidden="true">
+                    {person.name.trim().slice(0, 1).toUpperCase() || "?"}
+                  </div>
+                  <div className="person-copy">
+                    <h3>{person.name}</h3>
+                    {person.role && (
+                      <p className="hint">Peran: {person.role}</p>
+                    )}
+                  </div>
+                </div>
+                {person.description && <p>{person.description}</p>}
+                {person.relationships.length > 0 && (
+                  <div className="stat-list">
+                    {person.relationships.map((relationship) => (
+                      <div key={relationship.id} className="stat-row">
+                        <div className="row">
+                          <span>{relationship.name}</span>
+                          <strong>
+                            {relationship.value} ({relationship.min}–
+                            {relationship.max})
+                          </strong>
+                        </div>
+                        <meter
+                          min={relationship.min}
+                          max={relationship.max}
+                          value={relationship.value}
+                          aria-label={`${relationship.name}: ${relationship.value} (${relationship.min}–${relationship.max})`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
+            ))}
+          </>
+        )}
       </section>
     ),
     inventory: (
@@ -835,11 +1196,7 @@ export default function SessionView({
     facts: (
       <section className="notes-category" aria-label="Dunia dan fakta">
         <h3>Dunia</h3>
-        {worldError && (
-          <p className="error" role="alert">
-            {worldError}
-          </p>
-        )}
+        {worldNotice}
         <dl className="world-details">
           <div>
             <dt>Lokasi</dt>
@@ -860,55 +1217,222 @@ export default function SessionView({
             <dd>{state.world.scene || "(belum ada)"}</dd>
           </div>
         </dl>
-        <h3>Lokasi yang diketahui</h3>
-        {(worldView?.locations.length ?? 0) === 0 ? (
-          <p className="hint">Belum ada lokasi lain yang diketahui.</p>
-        ) : (
-          <ul className="fact-list">
-            {worldView?.locations.map((location) => (
-              <li key={location.id} className="fact-row">
-                <strong>{location.name}</strong>
-                {location.summary && <p className="hint">{location.summary}</p>}
-              </li>
-            ))}
-          </ul>
+        {worldView && (
+          <>
+            <h3>Lokasi yang diketahui</h3>
+            {(worldView?.locations.length ?? 0) === 0 ? (
+              <p className="hint">Belum ada lokasi lain yang diketahui.</p>
+            ) : (
+              <ul className="fact-list">
+                {worldView?.locations.map((location) => (
+                  <li key={location.id} className="fact-row">
+                    <strong>{location.name}</strong>
+                    {location.summary && (
+                      <p className="hint">{location.summary}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h3>Fakta yang diketahui pemain</h3>
+            {(worldView?.facts.length ?? 0) === 0 ? (
+              <p className="hint">Belum ada fakta.</p>
+            ) : (
+              <ul className="fact-list">
+                {worldView?.facts.map((fact) => (
+                  <li key={fact.id} className="fact-row">
+                    {fact.text}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h3>Aktivitas di sekitar</h3>
+            {(worldView?.activities.length ?? 0) === 0 ? (
+              <p className="hint">Belum ada aktivitas yang relevan.</p>
+            ) : (
+              <ul className="fact-list">
+                {worldView?.activities.map((entry) => (
+                  <li key={entry.id} className="fact-row">
+                    <strong>{entry.name}</strong>
+                    {entry.summary && <p>{entry.summary}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <h3>Penemuan</h3>
+            {(worldView?.discoveries.length ?? 0) === 0 ? (
+              <p className="hint">Belum ada penemuan.</p>
+            ) : (
+              <ul className="fact-list">
+                {worldView?.discoveries.map((entry) => (
+                  <li key={entry.id} className="fact-row">
+                    <strong>{entry.name}</strong>
+                    {entry.summary && <p>{entry.summary}</p>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         )}
-        <h3>Fakta yang diketahui pemain</h3>
-        {(worldView?.facts.length ?? 0) === 0 ? (
-          <p className="hint">Belum ada fakta.</p>
-        ) : (
-          <ul className="fact-list">
-            {worldView?.facts.map((fact) => (
-              <li key={fact.id} className="fact-row">
-                {fact.text}
-              </li>
-            ))}
-          </ul>
+      </section>
+    ),
+    quests: (
+      <section className="notes-category" aria-label="Misi">
+        <h3>Misi</h3>
+        {questNotice && (
+          <p
+            className={questNotice.kind === "error" ? "error" : "hint"}
+            role={questNotice.kind === "error" ? "alert" : "status"}
+          >
+            {questNotice.message}
+          </p>
         )}
-        <h3>Aktivitas di sekitar</h3>
-        {(worldView?.activities.length ?? 0) === 0 ? (
-          <p className="hint">Belum ada aktivitas yang relevan.</p>
-        ) : (
-          <ul className="fact-list">
-            {worldView?.activities.map((entry) => (
-              <li key={entry.id} className="fact-row">
-                <strong>{entry.name}</strong>
-                {entry.summary && <p>{entry.summary}</p>}
-              </li>
-            ))}
-          </ul>
+        {questLoading && <p role="status">Memuat misi…</p>}
+        {questError && (
+          <>
+            <p className="error" role="alert">
+              {questError}
+            </p>
+            <button
+              type="button"
+              onClick={() => void reloadQuestData()}
+              disabled={busy || pendingRun !== null}
+            >
+              Muat ulang misi
+            </button>
+          </>
         )}
-        <h3>Penemuan</h3>
-        {(worldView?.discoveries.length ?? 0) === 0 ? (
-          <p className="hint">Belum ada penemuan.</p>
-        ) : (
+        {!questLoading && !questError && questList && !questsCurrent && (
+          <>
+            <p className="hint" role="status">
+              Daftar misi belum sesuai dengan revisi sesi.
+            </p>
+            <button
+              type="button"
+              onClick={() => void reloadQuestData()}
+              disabled={busy || pendingRun !== null}
+            >
+              Muat ulang misi
+            </button>
+          </>
+        )}
+        {!questLoading && !questError && !questList && (
+          <p className="hint" role="status">
+            Daftar misi belum tersedia.
+          </p>
+        )}
+        {questsCurrent && visibleQuests.length === 0 && (
+          <p className="hint">Belum ada misi yang diketahui.</p>
+        )}
+        {visibleQuests.length > 0 && (
           <ul className="fact-list">
-            {worldView?.discoveries.map((entry) => (
-              <li key={entry.id} className="fact-row">
-                <strong>{entry.name}</strong>
-                {entry.summary && <p>{entry.summary}</p>}
-              </li>
-            ))}
+            {visibleQuests.map((quest) => {
+              const visibleStages = quest.stages.filter(
+                (stage) =>
+                  stage.status !== "locked" && stage.status !== "skipped",
+              );
+              const hasActiveAlternative =
+                quest.exclusiveGroupId !== undefined &&
+                visibleQuests.some(
+                  (other) =>
+                    other.id !== quest.id &&
+                    other.status === "active" &&
+                    other.exclusiveGroupId === quest.exclusiveGroupId,
+                );
+              const switchTargets =
+                quest.status === "active" && questsCurrent && questList
+                  ? questList.quests.filter(
+                      (target) =>
+                        target.id !== quest.id &&
+                        target.switchableFrom === quest.id,
+                    )
+                  : [];
+              return (
+                <li key={quest.id} className="fact-row">
+                  <article>
+                    <h4>{quest.title}</h4>
+                    <p className="hint">{questStatusLabel(quest.status)}</p>
+                    {quest.description && <p>{quest.description}</p>}
+                    {visibleStages.length > 0 && (
+                      <ol aria-label={`Tahapan ${quest.title}`}>
+                        {visibleStages.map((stage, stageIndex) => (
+                          <li key={stageIndex}>
+                            <strong>{stage.title}</strong>{" "}
+                            <span className="hint">
+                              {questStageStatusLabel(stage.status)}
+                            </span>
+                            {stage.objectives.length > 0 && (
+                              <ul aria-label={`Objektif ${stage.title}`}>
+                                {stage.objectives.map(
+                                  (objective, objectiveIndex) => (
+                                    <li key={objectiveIndex}>
+                                      {objective.complete
+                                        ? "Selesai"
+                                        : "Belum selesai"}
+                                      : {objective.description}
+                                    </li>
+                                  ),
+                                )}
+                              </ul>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    <div>
+                      {quest.status === "available" &&
+                        !hasActiveAlternative && (
+                          <button
+                            type="button"
+                            aria-label={`Terima misi ${quest.title}`}
+                            onClick={() =>
+                              void handleQuestCommand({
+                                type: "accept",
+                                questId: quest.id,
+                              })
+                            }
+                            disabled={questActionsDisabled}
+                          >
+                            Terima
+                          </button>
+                        )}
+                      {quest.status === "active" && (
+                        <button
+                          type="button"
+                          aria-label={`Tinggalkan misi ${quest.title}`}
+                          onClick={() =>
+                            void handleQuestCommand({
+                              type: "abandon",
+                              questId: quest.id,
+                            })
+                          }
+                          disabled={questActionsDisabled}
+                        >
+                          Tinggalkan
+                        </button>
+                      )}
+                      {switchTargets.map((target) => (
+                        <button
+                          key={target.id}
+                          type="button"
+                          aria-label={`Beralih dari ${quest.title} ke ${target.title}`}
+                          onClick={() =>
+                            void handleQuestCommand({
+                              type: "switch_side",
+                              fromQuestId: quest.id,
+                              toQuestId: target.id,
+                            })
+                          }
+                          disabled={questActionsDisabled}
+                        >
+                          Beralih ke {target.title}
+                        </button>
+                      ))}
+                    </div>
+                  </article>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

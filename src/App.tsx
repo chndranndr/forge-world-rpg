@@ -361,6 +361,10 @@ export default function App() {
         )}
         {view.kind === "create-world" && (
           <CreateWorld
+            defaultAi={defaultAi}
+            {...(aiDefaults.defaultProfileId === undefined
+              ? {}
+              : { defaultProfileId: aiDefaults.defaultProfileId })}
             onBack={() => requestView({ kind: "library" })}
             onSelectDraft={(draft) => {
               setPendingDraft(draft);

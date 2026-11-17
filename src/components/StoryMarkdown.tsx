@@ -8,17 +8,28 @@ import {
 import Markdown, { type Components } from "react-markdown";
 
 interface DialogueState {
-  inside: boolean;
+  quote: '"' | "'" | null;
   nextKey: number;
 }
 
 function formatDialogue(children: ReactNode, state: DialogueState): ReactNode {
   return Children.map(children, (child) => {
     if (typeof child === "string") {
-      return child.split(/(")/).map((part) => {
+      // Detect quotes, but ignore apostrophes inside words
+      const parts = child.split(
+        /("|'(?=[^\p{L}\p{N}]|$)|(?<![\p{L}\p{N}])')/gu,
+      );
+
+      return parts.map((part) => {
         if (!part) return part;
-        if (part === '"') state.inside = !state.inside;
-        return state.inside || part === '"' ? (
+
+        const isQuote = part === '"' || part === "'";
+
+        if (isQuote && (state.quote === null || state.quote === part)) {
+          state.quote = state.quote === null ? part : null;
+        }
+
+        return state.quote !== null || isQuote ? (
           <span className="story-dialogue" key={`dialogue-${state.nextKey++}`}>
             {part}
           </span>
@@ -27,14 +38,18 @@ function formatDialogue(children: ReactNode, state: DialogueState): ReactNode {
         );
       });
     }
+
     if (!isValidElement<{ children?: ReactNode }>(child)) return child;
+
     if (
       typeof child.type === "string" &&
       ["blockquote", "code", "ol", "p", "pre", "ul"].includes(child.type)
     ) {
       return child;
     }
+
     const nested = child.props.children;
+
     return nested === undefined || nested === null
       ? child
       : cloneElement(child, {}, formatDialogue(nested, state));
@@ -42,7 +57,7 @@ function formatDialogue(children: ReactNode, state: DialogueState): ReactNode {
 }
 
 function formatBlock(children: ReactNode): ReactNode {
-  return formatDialogue(children, { inside: false, nextKey: 0 });
+  return formatDialogue(children, { quote: null, nextKey: 0 });
 }
 
 const STORY_MARKDOWN_COMPONENTS: Components = {

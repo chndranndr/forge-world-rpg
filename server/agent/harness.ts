@@ -2,22 +2,24 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import {
   applyNarratorEffects,
+  EngineError,
   isLoreDiscoveryActionAllowed,
-  parseTurnResponse,
+  parseNarratorResponse,
   runCheck,
   validateCheckRequest,
   type EffectContext,
   type NarratorApplyResult,
-  type TurnResponse,
 } from "../../shared/engine.js";
+import type { NarratorResponse } from "../../shared/narrator-response.js";
 import type {
+  AgentTraceClassification,
   CheckRecord,
   ContextTelemetry,
   GameSession,
 } from "../../shared/types.js";
 import { applyWorldProposal } from "../../shared/world.js";
 import type { MovementCandidate } from "../../shared/world.js";
-import type { NarratorResult } from "../agent.js";
+import type { NarratorDraft } from "../agent.js";
 import {
   buildNarratorContext,
   buildNarratorRepair,
@@ -42,7 +44,7 @@ const DISCOVERY_REPAIR_ISSUE =
 const SEARCH_MEMORY_SCHEMA = z
   .object({
     query: z.string().trim().min(1).max(500),
-    npcId: z.string().min(1).max(200).optional(),
+    npcId: z.string().min(1).max(200).nullish(),
   })
   .strict();
 const NPC_SCHEMA = z.object({ npcId: z.string().min(1).max(200) }).strict();
@@ -52,17 +54,26 @@ const CHECK_SCHEMA = z
     attributeId: z.string().min(1).max(200),
     difficulty: z.number().int().nonnegative(),
     mode: z.enum(["OFF", "LOW", "NORMAL", "HIGH"]),
-    npcId: z.string().min(1).max(200).optional(),
+    npcId: z.string().min(1).max(200).nullish(),
   })
   .strict();
+const STRICT_SEARCH_MEMORY_SCHEMA = SEARCH_MEMORY_SCHEMA.extend({
+  npcId: z.string().min(1).max(200).nullable(),
+});
+const STRICT_CHECK_SCHEMA = CHECK_SCHEMA.extend({
+  npcId: z.string().min(1).max(200).nullable(),
+});
 
 export interface NarratorHarness {
   context: PreparedNarratorContext;
   tools: ToolSet;
   validate(input: {
     text: string;
+    structuredOutput?: unknown;
+    structuredOutputError: boolean;
     finishReason: string | null;
-  }): AgentValidation<NarratorResult>;
+    outputMode: "structured" | "legacy" | "legacy_fallback";
+  }): AgentValidation<NarratorDraft>;
   repair(input: {
     reason: string;
     previousText: string;
@@ -107,7 +118,7 @@ function balancedSlice(text: string, start: number): string | undefined {
   return undefined;
 }
 
-function parseNarratorJson(text: string): unknown {
+export function parseNarratorJson(text: string): unknown {
   const body = stripFences(text);
   try {
     return JSON.parse(body);
@@ -404,11 +415,17 @@ export function createNarratorHarness(input: {
   const tools: ToolSet = {
     search_memory: tool({
       description:
-        "Search committed story memory for the server-selected interlocutor; without one, search player-visible messages and public facts.",
-      inputSchema: SEARCH_MEMORY_SCHEMA,
+        "Search committed story and quest memory for the server-selected interlocutor; without one, search player-visible messages, facts, and quest notes.",
+      inputSchema:
+        session.ai.provider === "gemini"
+          ? STRICT_SEARCH_MEMORY_SCHEMA
+          : SEARCH_MEMORY_SCHEMA,
+      strict: session.ai.provider === "gemini",
       execute: async (raw) => {
         signal.throwIfAborted();
-        const { query, npcId } = SEARCH_MEMORY_SCHEMA.parse(raw);
+        const { query, npcId: requestedNpcId } =
+          SEARCH_MEMORY_SCHEMA.parse(raw);
+        const npcId = requestedNpcId ?? undefined;
         toolCalls += 1;
         const remainingHits = MAX_MEMORY_RESULTS - memoryResults;
         const remainingChars = Math.min(
@@ -451,9 +468,10 @@ export function createNarratorHarness(input: {
             remainingHits,
             remainingChars,
           );
+          const result = includeToolResult(bounded);
           memoryResults -= remainingHits - bounded.length;
           memoryChars -= remainingChars - JSON.stringify(bounded).length;
-          return includeToolResult(bounded);
+          return result;
         } catch (error) {
           memoryResults -= remainingHits;
           memoryChars -= remainingChars;
@@ -465,6 +483,7 @@ export function createNarratorHarness(input: {
       description:
         "Read only the server-selected interlocutor's details and scoped knowledge.",
       inputSchema: NPC_SCHEMA,
+      strict: true,
       execute: (raw) => {
         signal.throwIfAborted();
         toolCalls += 1;
@@ -479,6 +498,7 @@ export function createNarratorHarness(input: {
     get_item_details: tool({
       description: "Read one held item definition from the session snapshot.",
       inputSchema: ITEM_SCHEMA,
+      strict: true,
       execute: (raw) => {
         signal.throwIfAborted();
         toolCalls += 1;
@@ -490,127 +510,112 @@ export function createNarratorHarness(input: {
         );
       },
     }),
-    run_check: tool({
-      description:
-        "Resolve one RPG check using the shared engine; an exact repeat returns the same result.",
-      inputSchema: CHECK_SCHEMA,
-      execute: (raw) => {
-        signal.throwIfAborted();
-        toolCalls += 1;
-        if (input.input.kind !== "turn") {
-          throw new Error("Read-only runs cannot execute checks.");
+    ...(input.input.kind === "turn"
+      ? {
+          run_check: tool({
+            description:
+              "Resolve one RPG check using the shared engine; an exact repeat returns the same result.",
+            inputSchema:
+              session.ai.provider === "gemini"
+                ? STRICT_CHECK_SCHEMA
+                : CHECK_SCHEMA,
+            strict: session.ai.provider === "gemini",
+            execute: (raw) => {
+              signal.throwIfAborted();
+              toolCalls += 1;
+              const parsed = CHECK_SCHEMA.parse(raw);
+              const params = { ...parsed, npcId: parsed.npcId ?? undefined };
+              if (
+                params.npcId !== undefined &&
+                params.npcId !== principalNpcId
+              ) {
+                throw new Error(
+                  "NPC checks are limited to the server-selected interlocutor.",
+                );
+              }
+              const key = JSON.stringify([
+                params.attributeId,
+                params.difficulty,
+                params.mode,
+                params.npcId ?? null,
+              ]);
+              if (usedCheck) {
+                if (usedCheck.key !== key) {
+                  throw new Error(
+                    "Only one distinct check is allowed per narrator run.",
+                  );
+                }
+                return includeToolResult(usedCheck.result);
+              }
+              const problems = validateCheckRequest(
+                session.definitionSnapshot,
+                session.state,
+                params,
+              );
+              if (problems.length) throw new Error(problems.join("; "));
+              const result = runCheck(
+                session.definitionSnapshot,
+                session.state,
+                params,
+                Math.random,
+              );
+              usedCheck = { key, result };
+              return includeToolResult(result);
+            },
+          }),
         }
-        const params = CHECK_SCHEMA.parse(raw);
-        if (params.npcId !== undefined && params.npcId !== principalNpcId) {
-          throw new Error(
-            "NPC checks are limited to the server-selected interlocutor.",
-          );
-        }
-        const key = JSON.stringify([
-          params.attributeId,
-          params.difficulty,
-          params.mode,
-          params.npcId ?? null,
-        ]);
-        if (usedCheck) {
-          if (usedCheck.key !== key) {
-            throw new Error(
-              "Only one distinct check is allowed per narrator run.",
-            );
-          }
-          return includeToolResult(usedCheck.result);
-        }
-        const problems = validateCheckRequest(
-          session.definitionSnapshot,
-          session.state,
-          params,
-        );
-        if (problems.length) throw new Error(problems.join("; "));
-        const result = runCheck(
-          session.definitionSnapshot,
-          session.state,
-          params,
-          Math.random,
-        );
-        usedCheck = { key, result };
-        return includeToolResult(result);
-      },
-    }),
+      : {}),
   };
 
   const validate = (result: {
     text: string;
+    structuredOutput?: unknown;
+    structuredOutputError: boolean;
     finishReason: string | null;
-  }): AgentValidation<NarratorResult> => {
-    let response: TurnResponse | undefined;
+    outputMode: "structured" | "legacy" | "legacy_fallback";
+  }): AgentValidation<NarratorDraft> => {
+    let response: NarratorResponse | undefined;
     let issue: string | undefined;
+    let classification: AgentTraceClassification | undefined;
     let application: NarratorApplyResult | null = null;
     let suppressPreviousResponse = false;
-    const parseResponse = (text: string): TurnResponse => {
-      const raw = parseNarratorJson(text);
+    let rawResponse: unknown;
+    if (
+      result.outputMode === "structured" &&
+      (result.structuredOutputError || result.structuredOutput === undefined)
+    ) {
+      issue = "Structured narrator output was not generated.";
+    } else {
       try {
-        return parseTurnResponse(raw);
+        rawResponse =
+          result.outputMode === "structured"
+            ? result.structuredOutput
+            : parseNarratorJson(result.text);
       } catch (error) {
-        if (input.input.kind !== "opening") throw error;
-        // An opening never applies state proposals, so a malformed effects
-        // array must not discard an otherwise usable opening narration.
-        try {
-          return parseTurnResponse({
-            ...(raw as Record<string, unknown>),
-            effects: [],
-          });
-        } catch {
-          throw error;
-        }
+        const detail = error instanceof Error ? error.message : String(error);
+        issue = `Respons narrator bukan JSON atau bentuk domain yang valid: ${detail}`;
+        classification = "json_syntax_invalid";
       }
-    };
-    try {
-      response = parseResponse(result.text);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      issue = `Respons narrator bukan JSON atau bentuk domain yang valid: ${detail}`;
     }
-
-    if (response?.type === "check_request") {
-      if (input.input.kind !== "turn") {
-        issue = `${input.input.kind} tidak boleh meminta check.`;
-      } else if (
-        response.params.npcId !== undefined &&
-        response.params.npcId !== principalNpcId
-      ) {
-        issue = "NPC check harus memakai interlocutor yang dipilih server.";
-      } else if (usedCheck) {
-        issue =
-          "Check sudah dihitung; gunakan hasil exact check yang tersedia.";
-      } else {
-        const problems = validateCheckRequest(
-          session.definitionSnapshot,
-          session.state,
-          response.params,
-        );
-        if (problems.length) {
-          issue = problems.join(" ");
-        } else {
-          const check = runCheck(
-            session.definitionSnapshot,
-            session.state,
-            response.params,
-            Math.random,
-          );
-          usedCheck = {
-            key: JSON.stringify([
-              response.params.attributeId,
-              response.params.difficulty,
-              response.params.mode,
-              response.params.npcId ?? null,
-            ]),
-            result: check,
-          };
-          issue =
-            "Check telah selesai. Narasikan dengan hasil exact check dan jangan meminta atau menghitung ulang check.";
+    if (!issue)
+      try {
+        const raw =
+          input.input.kind === "opening" &&
+          rawResponse !== null &&
+          typeof rawResponse === "object" &&
+          !Array.isArray(rawResponse)
+            ? { ...rawResponse, effects: [], world: null }
+            : rawResponse;
+        response = parseNarratorResponse(raw);
+      } catch (error) {
+        if (!issue) {
+          const detail = error instanceof Error ? error.message : String(error);
+          issue = `Respons narrator bukan JSON atau bentuk domain yang valid: ${detail}`;
+          classification = "response_schema_invalid";
         }
       }
-    } else if (response?.type === "narrative") {
+
+    if (response) {
       const canonicalLoreId = (loreId: string): string | undefined => {
         const resolved = discoveryLoreIdsByHandle.get(loreId);
         if (resolved !== undefined) return resolved;
@@ -651,18 +656,16 @@ export function createNarratorHarness(input: {
       }
       if (unavailableDiscovery) {
         issue = DISCOVERY_REPAIR_ISSUE;
+        classification = "domain_rejected";
         suppressPreviousResponse = true;
       } else {
         response = { ...response, effects };
       }
-      if (
-        !issue &&
-        input.input.kind === "choices" &&
-        (response.effects.length || usedCheck)
-      ) {
+      if (!issue && input.input.kind === "choices" && response.effects.length) {
         issue = containsDiscovery
           ? DISCOVERY_REPAIR_ISSUE
-          : "Pilihan tidak boleh mengubah state atau meminta check.";
+          : "Pilihan tidak boleh mengubah state.";
+        classification = "domain_rejected";
         suppressPreviousResponse = containsDiscovery;
       } else if (!issue && input.input.kind === "turn") {
         try {
@@ -688,10 +691,18 @@ export function createNarratorHarness(input: {
         } catch (error) {
           if (containsDiscovery) {
             issue = DISCOVERY_REPAIR_ISSUE;
+            classification = "domain_rejected";
             suppressPreviousResponse = true;
           } else {
             issue =
               error instanceof Error ? error.message : "Effects tidak valid.";
+            classification =
+              error instanceof EngineError &&
+              /(?:tidak dikenal|tidak ditemukan|tidak dideklarasikan|no such|unknown|not found|not declared|does not exist)/i.test(
+                error.message,
+              )
+                ? "effect_id_invalid"
+                : "domain_rejected";
           }
         }
       }
@@ -707,14 +718,16 @@ export function createNarratorHarness(input: {
       }
     }
 
-    if (!issue) issue = "Respons narrator tidak valid.";
-    if (result.finishReason === "length" && !suppressPreviousResponse) {
-      issue =
-        input.input.kind === "choices"
-          ? "Respons terpotong karena mencapai batas output token. Buat narasi satu kalimat dan pilihan sangat singkat."
-          : "Respons terpotong karena mencapai batas output token. Jawab dengan lebih ringkas.";
+    if (!issue) {
+      issue = "Respons narrator tidak valid.";
+      classification = "schema_invalid";
     }
-    return { kind: "repair", reason: issue, suppressPreviousResponse };
+    return {
+      kind: "repair",
+      reason: issue,
+      suppressPreviousResponse,
+      ...(classification === undefined ? {} : { classification }),
+    };
   };
 
   const repair = (request: {

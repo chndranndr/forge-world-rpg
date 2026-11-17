@@ -307,11 +307,13 @@ export default function WorldDetail({
         sessionName.trim() || undefined,
       );
       setSessionName("");
-      await onRefresh();
       onContinue(session.value.id);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) await onRefresh();
-      setSessionCreateError(errorMessage(error, "Sesi baru gagal dibuat."));
+      const message = errorMessage(error, "Sesi baru gagal dibuat.");
+      setSessionCreateError(message);
+      if (error instanceof ApiError && error.code === "CONFLICT") {
+        await onRefresh().catch(() => undefined);
+      }
     } finally {
       setBusyAction(null);
     }

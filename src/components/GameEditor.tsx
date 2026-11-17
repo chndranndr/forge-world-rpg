@@ -50,6 +50,11 @@ import {
   parseLorebookPack,
 } from "../../shared/lore.js";
 import { parseWorldMap } from "../../shared/world.js";
+import {
+  MAX_SEED_GUIDANCE_CHARS,
+  MAX_SEED_PREMISE_CHARS,
+  STORY_SEED_MODES,
+} from "../../shared/story-seed.js";
 import type {
   AiConfig,
   EffectOperation,
@@ -1392,7 +1397,7 @@ export default forwardRef<GameEditorHandle, GameEditorProps>(
           ]);
           return;
         }
-        if (error instanceof ApiError && error.status === 409) {
+        if (error instanceof ApiError && error.code === "CONFLICT") {
           try {
             const latest = await getGame(gameId);
             setOriginal(structuredClone(latest.value));
@@ -2460,6 +2465,135 @@ export default forwardRef<GameEditorHandle, GameEditorProps>(
             >
               <details className="card" open data-editor-collapsible>
                 <summary>Skenario</summary>
+                {current.scenario.seed && (
+                  <>
+                    <label>
+                      Mode cerita
+                      <select
+                        value={current.scenario.seed.mode}
+                        onChange={(event) => {
+                          const mode = STORY_SEED_MODES.find(
+                            (value) => value === event.target.value,
+                          );
+                          if (!mode) return;
+                          if (mode === "emergent") {
+                            setRaws((previous) => {
+                              const next = { ...previous };
+                              delete next["seed:goals"];
+                              delete next["seed:milestones"];
+                              return next;
+                            });
+                          }
+                          patchFn((definition) => {
+                            const seed = definition.scenario.seed;
+                            if (!seed) return {};
+                            return {
+                              scenario: {
+                                ...definition.scenario,
+                                seed: {
+                                  ...seed,
+                                  mode,
+                                  ...(mode === "emergent"
+                                    ? { goals: [], milestones: [] }
+                                    : {}),
+                                },
+                              },
+                            };
+                          });
+                        }}
+                      >
+                        <option value="emergent">Emergent</option>
+                        <option value="guided">Guided</option>
+                        <option value="directed">Directed</option>
+                      </select>
+                    </label>
+                    <p className="hint">
+                      Mode Emergent menghapus tujuan dan tonggak terencana;
+                      ketegangan tetap tersedia.
+                    </p>
+                    <label>
+                      Premis
+                      <textarea
+                        maxLength={MAX_SEED_PREMISE_CHARS}
+                        value={current.scenario.seed.premise}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          patchFn((definition) => ({
+                            scenario: {
+                              ...definition.scenario,
+                              seed: definition.scenario.seed && {
+                                ...definition.scenario.seed,
+                                premise: value,
+                              },
+                            },
+                          }));
+                        }}
+                      />
+                    </label>
+                    <label>
+                      Arahan cerita (opsional)
+                      <textarea
+                        maxLength={MAX_SEED_GUIDANCE_CHARS}
+                        value={current.scenario.seed.guidance ?? ""}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          patchFn((definition) => ({
+                            scenario: {
+                              ...definition.scenario,
+                              seed:
+                                definition.scenario.seed &&
+                                optionalText(
+                                  definition.scenario.seed,
+                                  "guidance",
+                                  value,
+                                ),
+                            },
+                          }));
+                        }}
+                      />
+                    </label>
+                    {(["goals", "milestones", "tensions"] as const).map(
+                      (field) => {
+                        const seed = current.scenario.seed;
+                        if (
+                          !seed ||
+                          (seed.mode === "emergent" && field !== "tensions")
+                        )
+                          return null;
+                        const label = {
+                          goals: "Tujuan (maksimal 5, satu per baris)",
+                          milestones: "Tonggak (maksimal 5, satu per baris)",
+                          tensions: "Ketegangan (maksimal 4, satu per baris)",
+                        }[field];
+                        return (
+                          <label key={field}>
+                            {label}
+                            <textarea
+                              {...bindLines(
+                                `seed:${field}`,
+                                seed[field] ?? [],
+                                (lines) =>
+                                  patchFn((definition) => {
+                                    const previous = definition.scenario.seed;
+                                    if (!previous) return {};
+                                    return {
+                                      scenario: {
+                                        ...definition.scenario,
+                                        seed: { ...previous, [field]: lines },
+                                      },
+                                    };
+                                  }),
+                              )}
+                            />
+                            <span className="hint">
+                              Maksimal 240 karakter per baris.
+                            </span>
+                          </label>
+                        );
+                      },
+                    )}
+                  </>
+                )}
                 <label>
                   Latar
                   <textarea

@@ -1,3 +1,5 @@
+import { narratorWireText } from "./narrator-wire.mjs";
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "vite";
@@ -12,7 +14,39 @@ test.before(async () => {
     server: { middlewareMode: true, hmr: false },
     appType: "custom",
   });
-  agent = await server.ssrLoadModule("/server/agent.ts");
+  const module = await server.ssrLoadModule("/server/agent.ts");
+  agent = {
+    ...module,
+    runNarrator: (input, options) =>
+      module.runNarrator(
+        input,
+        options?.generateText
+          ? {
+              ...options,
+              generateText: async (request) => {
+                const result = await options.generateText(request);
+                if (!result || typeof result.text !== "string") return result;
+                const text = narratorWireText(result.text);
+                if (
+                  !request.output ||
+                  result.finishReason === "content-filter"
+                ) {
+                  return { ...result, text };
+                }
+                const output = await request.output.parseCompleteOutput(
+                  { text },
+                  {
+                    response: {},
+                    usage: {},
+                    finishReason: result.finishReason ?? "stop",
+                  },
+                );
+                return { ...result, text, output };
+              },
+            }
+          : options,
+      ),
+  };
   contextModule = await server.ssrLoadModule("/server/agent/context.ts");
   runtimeModule = await server.ssrLoadModule("/server/agent/runtime.ts");
 });
@@ -268,6 +302,7 @@ test("uses the session model, fixed request limits, compact context, and counts 
   const finished = [];
   let telemetry;
   let estimatedChars = 0;
+  let systemChars = 0;
   let calls = 0;
   const result = await agent.runNarrator(
     makeInput({
@@ -289,6 +324,7 @@ test("uses the session model, fixed request limits, compact context, and counts 
     {
       generateText: async (options) => {
         calls += 1;
+        systemChars = options.system.length;
         assert.ok(
           estimatedChars >= options.system.length + options.prompt.length,
         );
@@ -349,7 +385,8 @@ test("uses the session model, fixed request limits, compact context, and counts 
   assert.equal(finished.length, 2);
   assert.equal(estimatedChars, telemetry.contextChars);
   assert.equal(telemetry.tokenEstimateMethod, "test-ratio");
-  assert.ok(telemetry.contextChars <= 24_000);
+  assert.ok(telemetry.contextChars - systemChars <= 24_000);
+  assert.ok(telemetry.contextChars <= contextModule.MAX_CONTEXT_CHARS);
   assert.ok(telemetry.sections.history.count > 0);
   assert.doesNotMatch(
     JSON.stringify(telemetry),
@@ -375,10 +412,14 @@ test("uses the session model, fixed request limits, compact context, and counts 
 });
 
 test("accepts a narration JSON wrapped in a sentence", async () => {
-  const session = makeSession();
+  const session = makeSession("custom");
   let calls = 0;
   const result = await agent.runNarrator(
-    makeInput({ session, playerAction: "Aku menunggu." }),
+    makeInput({
+      session,
+      playerAction: "Aku menunggu.",
+      providerBaseURL: "https://example.invalid/v1",
+    }),
     {
       generateText: async (options) => {
         calls += 1;
@@ -562,7 +603,13 @@ function openRouterCompletion(text) {
   );
 }
 
-const NARRATION = JSON.stringify({ narrative: "Hujan reda.", effects: [] });
+const NARRATION = JSON.stringify({
+  narrative: "Hujan reda.",
+  effects: [],
+  world: null,
+  choices: [],
+  questProposal: null,
+});
 
 test("Gemini reasoning off serializes each model's documented floor", async (t) => {
   process.env.FWORLD_AI_REASONING = "off";
@@ -863,6 +910,8 @@ test("accepts zero or fewer than three choices and rejects more than three", asy
     {
       generateText: async (options) => {
         emptyCalls += 1;
+        assert.ok(options.tools);
+        assert.equal(options.tools.run_check, undefined);
         await fakeStep(options);
         return {
           text: JSON.stringify({
@@ -1190,7 +1239,7 @@ test("player memory search returns player-known facts without NPC-private facts"
   );
 });
 
-test("opening preserves narrative choices while leaving state effects to the caller", async () => {
+test("opening discards world and effects while preserving narration and choices", async () => {
   let calls = 0;
   const result = await agent.runNarrator(
     makeInput({ kind: "opening", playerAction: "" }),
@@ -1218,7 +1267,9 @@ test("opening preserves narrative choices while leaving state effects to the cal
     },
   );
   assert.equal(calls, 1);
-  assert.equal(result.response.effects.length, 1);
+  assert.equal(result.response.effects.length, 0);
+  assert.equal(result.response.world, undefined);
+  assert.equal(result.application, null);
   assert.equal(result.response.choices.length, 2);
   assert.equal(result.response.narrative, "The cafe opens.");
 });
@@ -1246,6 +1297,7 @@ test("an opening commits when the model sends malformed effects", async () => {
   assert.equal(calls, 1);
   assert.equal(result.response.narrative, "The cafe opens.");
   assert.equal(result.response.effects.length, 0);
+  assert.equal(result.response.world, undefined);
   assert.equal(result.application, null);
 });
 
@@ -1302,6 +1354,9 @@ test("pins OpenRouter Gemini tool continuations to one provider", async () => {
                   content: JSON.stringify({
                     narrative: "Ready.",
                     effects: [],
+                    world: null,
+                    choices: [],
+                    questProposal: null,
                   }),
                 },
             finish_reason: toolCall ? "tool_calls" : "stop",
@@ -1567,7 +1622,11 @@ test("keeps principal context scoped and unaffected by unrelated actors or items
             serialized,
             /Bima's private|Bima private|Unknown legacy/,
           );
-          assert.ok(options.system.length + options.prompt.length <= 24_000);
+          assert.ok(options.prompt.length <= 24_000);
+          assert.ok(
+            options.system.length + options.prompt.length <=
+              contextModule.MAX_CONTEXT_CHARS,
+          );
           await assert.rejects(
             Promise.resolve().then(() =>
               options.tools.get_npc_details.execute({ npcId: "bima" }),
@@ -1623,13 +1682,13 @@ test("keeps principal context scoped and unaffected by unrelated actors or items
 
 test("allows input above the former context limit without increasing output", async () => {
   const session = makeSession();
-  session.definitionSnapshot.player.description = "x".repeat(500_000);
+  session.definitionSnapshot.player.description = "x".repeat(480_000);
   let captured;
   const result = await agent.runNarrator(makeInput({ session }), {
     generateText: async (options) => {
       captured = options.system.length + options.prompt.length;
       assert.equal(options.maxOutputTokens, 4_096);
-      assert.match(options.prompt, /x{500000}/);
+      assert.match(options.prompt, /x{480000}/);
       return {
         text: JSON.stringify({
           narrative: "Hujan turun.",
@@ -1639,7 +1698,7 @@ test("allows input above the former context limit without increasing output", as
       };
     },
   });
-  assert.ok(captured > 500_000 && captured <= 512_000);
+  assert.ok(captured > 480_000 && captured <= 512_000);
   assert.equal(result.response.narrative, "Hujan turun.");
 });
 
@@ -1758,6 +1817,65 @@ test("rejects an over-limit repair before a second provider call", async () => {
   );
   assert.equal(calls, 1);
 });
+test("dead off-scene identities remain available for returns without private details", () => {
+  const session = makeSession();
+  session.definitionSnapshot.npcs.push({
+    id: "sava",
+    name: "Sava",
+    personality: [],
+    goals: [],
+    privateKnowledge: ["SAVA_PRIVATE_SECRET"],
+    initialRelationships: {},
+  });
+  session.state.world.npcPresence = { sava: "absent" };
+  session.state.world.npcLifecycle = { sava: "dead" };
+  session.state.facts.push({
+    id: "sava-secret",
+    text: "SAVA_PRIVATE_FACT",
+    visibility: "private",
+    knownBy: ["sava"],
+    createdAt: "2026-10-01T00:00:00.000Z",
+    source: "story",
+  });
+  const result = contextModule.buildNarratorContext(
+    makeInput({
+      session,
+      history: [],
+      playerAction: "I ask Aiko how Sava can return.",
+    }),
+  );
+  const context = JSON.parse(result.prompt).context;
+  assert.deepEqual(result.audience, { kind: "npc", npcId: "aiko" });
+  assert.deepEqual(context.knownNpcIdentities, [{ id: "sava", name: "Sava" }]);
+  assert.equal(
+    context.activeNpcs.some(({ id }) => id === "sava"),
+    false,
+  );
+  assert.doesNotMatch(result.prompt, /SAVA_PRIVATE_SECRET|SAVA_PRIVATE_FACT/);
+});
+
+test("mapless explicit absence prevents NPC-scoped narrator selection", () => {
+  const session = makeSession();
+  const npc = session.definitionSnapshot.npcs[0];
+  npc.id = "sava";
+  npc.name = "Sava";
+  session.worldMap = undefined;
+  session.state.world.activeCharacters = ["player", "sava"];
+  for (const presence of ["absent", { present: false }]) {
+    session.state.world.npcPresence = { sava: presence };
+    assert.deepEqual(contextModule.narratorParticipants(session), ["player"]);
+    assert.equal(
+      contextModule.selectPrincipalNpc(session, "I ask Sava for help."),
+      undefined,
+    );
+  }
+  session.state.world.npcPresence = {};
+  assert.equal(
+    contextModule.selectPrincipalNpc(session, "I ask Sava for help."),
+    "sava",
+  );
+});
+
 test("only explicit NPC address grants private context or NPC-scoped tools", async () => {
   const session = makeSession();
   const npc = session.definitionSnapshot.npcs[0];
@@ -2310,4 +2428,103 @@ test("uses opaque discovery handles across a gated lore repair", async () => {
       { id: opaqueHandle, discoveryCandidate: true },
     ]);
   }
+});
+
+const proposalCandidate = {
+  title: "Return the umbrella",
+  description: null,
+  stages: [
+    {
+      title: "Find Aiko",
+      objectives: [
+        {
+          description: "Be with Aiko",
+          condition: { kind: "npc_presence", npcName: "Aiko", present: true },
+        },
+      ],
+    },
+  ],
+};
+
+function proposalCalls(replies) {
+  const calls = [];
+  return {
+    calls,
+    generateText: async (options) => {
+      calls.push(options);
+      const reply = replies[calls.length - 1];
+      if (!reply) throw new Error("Unexpected provider request");
+      return { text: JSON.stringify(reply) };
+    },
+  };
+}
+
+test("a requested quest is written by a second call that sees only player-visible text", async () => {
+  const { calls, generateText } = proposalCalls([
+    {
+      narrative: "Aiko hands over the umbrella.",
+      effects: [],
+      questProposal: "requested",
+    },
+    { questProposal: proposalCandidate },
+  ]);
+  const input = makeInput({
+    questProposals: { existingTitles: ["Old quest"] },
+  });
+  const result = await agent.runNarrator(input, { generateText });
+
+  assert.equal(calls.length, 2);
+  assert.deepEqual(result.response.questProposal, proposalCandidate);
+  const proposalPrompt = `${calls[1].system}\n${calls[1].prompt}`;
+  assert.ok(proposalPrompt.includes("Aiko hands over the umbrella."));
+  assert.ok(proposalPrompt.includes("Ren works at the cafe."));
+  assert.ok(proposalPrompt.includes("Old quest"));
+  for (const hidden of [
+    "She knows the lighthouse secret.",
+    "Ren entered the lighthouse last night.",
+  ]) {
+    assert.equal(proposalPrompt.includes(hidden), false, hidden);
+  }
+  assert.equal(calls[1].tools, undefined);
+});
+
+test("no second call without a request signal or when the server accepts no proposals", async () => {
+  const reply = {
+    narrative: "Aiko smiles.",
+    effects: [],
+    questProposal: null,
+  };
+  const plain = proposalCalls([reply]);
+  const first = await agent.runNarrator(
+    makeInput({ questProposals: { existingTitles: [] } }),
+    { generateText: plain.generateText },
+  );
+  assert.equal(plain.calls.length, 1);
+  assert.equal("questProposal" in first.response, false);
+
+  const gated = proposalCalls([{ ...reply, questProposal: "requested" }]);
+  const second = await agent.runNarrator(makeInput(), {
+    generateText: gated.generateText,
+  });
+  assert.equal(gated.calls.length, 1);
+  assert.equal("questProposal" in second.response, false);
+});
+
+test("an invalid proposal reply is repaired inside the shared four-request cap, then fails", async () => {
+  const bad = { questProposal: { title: "No stages" } };
+  const { calls, generateText } = proposalCalls([
+    { narrative: "Aiko nods.", effects: [], questProposal: "requested" },
+    bad,
+    bad,
+    bad,
+    bad,
+  ]);
+  await assert.rejects(
+    agent.runNarrator(makeInput({ questProposals: { existingTitles: [] } }), {
+      generateText,
+    }),
+    /Respons AI|perbaikan/,
+  );
+  assert.ok(calls.length <= 4, String(calls.length));
+  assert.equal(calls.length, 4);
 });

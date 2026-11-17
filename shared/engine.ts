@@ -1,3 +1,10 @@
+import { ZodError } from "zod";
+
+import {
+  parseNarratorResponseContract,
+  type NarratorChoice,
+  type NarratorResponse,
+} from "./narrator-response.js";
 import { PLAYER_ID } from "./types.js";
 import { validateDefinition } from "./validation.js";
 import { sceneParticipants } from "./world.js";
@@ -13,13 +20,15 @@ import type {
   ItemDefinition,
   ItemEffect,
   LoreEntry,
-  TurnEffect,
   NpcDefinition,
+  NpcLifecycleEffect,
+  NpcLifecycleStatus,
+  RelationshipDefinition,
   RegisterItemEffect,
   RegisterNpcEffect,
-  RelationshipDefinition,
   ResourceDefinition,
   SessionState,
+  TurnEffect,
   WorldMap,
 } from "./types.js";
 
@@ -92,8 +101,15 @@ export interface ApplyResult {
   state: SessionState;
   applied: string[];
 }
+export interface NpcLifecycleTransition {
+  effectIndex: number;
+  npcId: string;
+  from: NpcLifecycleStatus;
+  to: NpcLifecycleStatus;
+}
 export interface NarratorApplyResult extends ApplyResult {
   definition?: GameDefinition;
+  lifecycleTransitions: NpcLifecycleTransition[];
 }
 
 export interface CheckParams {
@@ -105,6 +121,31 @@ export interface CheckParams {
 
 function fail(message: string): never {
   throw new EngineError(message);
+}
+
+function npcLifecycleStatus(
+  state: SessionState,
+  npcId: string,
+): NpcLifecycleStatus {
+  const lifecycle = state.world.npcLifecycle;
+  const status =
+    lifecycle !== undefined &&
+    lifecycle !== null &&
+    Object.hasOwn(lifecycle, npcId)
+      ? lifecycle[npcId]
+      : undefined;
+  if (status !== undefined && status !== "alive" && status !== "dead") {
+    fail(`Status lifecycle NPC "${npcId}" tidak valid`);
+  }
+  return status ?? "alive";
+}
+
+// Structural rejections are reported at the offending field so a repair prompt
+// can point at the exact value instead of restating the whole contract.
+function describeIssues(error: ZodError): string {
+  const [issue] = error.issues;
+  const path = issue.path.join(".");
+  return path ? `${path}: ${issue.message}` : issue.message;
 }
 
 // Repair requests get one or two attempts, so an id error must name the ids the
@@ -232,10 +273,11 @@ function refreshActiveCharacters(
   context?: EffectContext,
 ): void {
   next.world.activeCharacters = sceneParticipants(
-    context?.worldMap,
+    context?.worldMap ?? game.worldMap,
     next.world.locationId,
     next.world.npcPresence,
     game.npcs.map((npc) => npc.id),
+    next.world.npcLifecycle,
   );
 }
 
@@ -303,8 +345,13 @@ function applyOne(
         fail(
           `NPC "${effect.npcId}" tidak dikenal.${knownIds(game.npcs.map((entry) => entry.id))}`,
         );
+      if (npcLifecycleStatus(next, npc.id) === "dead") {
+        fail(`NPC "${npc.name}" sudah mati`);
+      }
       const entry = next.relationships.find((r) => r.npcId === npc.id);
-      if (!entry) fail(`NPC "${npc.name}" belum memiliki catatan hubungan`);
+      if (!entry) {
+        fail(`State hubungan NPC "${npc.name}" tidak ditemukan`);
+      }
       const current = entry.values[rel.id] ?? rel.defaultValue;
       const result = compute(current, effect.operation, effect.value);
       if (!Number.isFinite(result)) {
@@ -493,6 +540,9 @@ function applyOne(
       if (typeof effect.present !== "boolean") {
         fail("NPC_PRESENCE membutuhkan present boolean");
       }
+      if (effect.present && npcLifecycleStatus(next, effect.npcId) === "dead") {
+        fail(`NPC "${effect.npcId}" tidak dapat hadir karena sudah mati`);
+      }
       const previous = next.world.npcPresence?.[effect.npcId];
       const presentLocationId =
         effect.present && next.world.locationId !== undefined
@@ -521,6 +571,67 @@ function applyOne(
   }
 }
 
+function applyNpcLifecycleChange(
+  game: GameDefinition,
+  next: SessionState,
+  effect: NpcLifecycleEffect,
+  context?: EffectContext,
+): string {
+  const npc = game.npcs.find((entry) => entry.id === effect.npcId);
+  if (!npc) {
+    fail(
+      `NPC "${effect.npcId}" tidak dikenal.${knownIds(
+        game.npcs.map((entry) => entry.id),
+      )}`,
+    );
+  }
+  const currentStatus = npcLifecycleStatus(next, effect.npcId);
+  let expectedStatus: NpcLifecycleStatus;
+  let nextStatus: NpcLifecycleStatus;
+  switch (effect.transition) {
+    case "ALIVE_TO_DEAD":
+      expectedStatus = "alive";
+      nextStatus = "dead";
+      break;
+    case "DEAD_TO_ALIVE":
+      expectedStatus = "dead";
+      nextStatus = "alive";
+      break;
+    default:
+      fail(`Transisi lifecycle NPC "${effect.npcId}" tidak valid`);
+  }
+  if (currentStatus !== expectedStatus) {
+    fail(
+      `Transisi ${effect.transition} tidak valid untuk NPC "${npc.name}" ` +
+        `yang sedang ${currentStatus}`,
+    );
+  }
+  next.world.npcLifecycle = {
+    ...(next.world.npcLifecycle ?? {}),
+    [effect.npcId]: nextStatus,
+  };
+  if (nextStatus === "dead") {
+    const presence = next.world.npcPresence?.[effect.npcId];
+    if (presence === undefined || presence === "present") {
+      next.world.npcPresence = {
+        ...(next.world.npcPresence ?? {}),
+        [effect.npcId]: "absent",
+      };
+    } else if (
+      typeof presence === "object" &&
+      presence !== null &&
+      presence.present !== false
+    ) {
+      next.world.npcPresence = {
+        ...(next.world.npcPresence ?? {}),
+        [effect.npcId]: { ...presence, present: false },
+      };
+    }
+  }
+  refreshActiveCharacters(game, next, context);
+  return `Status lifecycle NPC "${npc.name}" diperbarui menjadi ${nextStatus}`;
+}
+
 export function applyEffects(
   game: GameDefinition,
   state: SessionState,
@@ -541,14 +652,9 @@ function normalizedEntityName(value: string): string {
 function registerNpc(
   game: GameDefinition,
   next: SessionState,
-  raw: RegisterNpcEffect,
+  effect: RegisterNpcEffect,
   context?: EffectContext,
 ): string {
-  const parsedEffect = parseEffect(raw);
-  if (parsedEffect.type !== "REGISTER_NPC") {
-    fail("Effect bukan REGISTER_NPC");
-  }
-  const effect = parsedEffect;
   const usedIds = new Set([
     PLAYER_ID,
     game.id,
@@ -625,14 +731,9 @@ function registerNpc(
 function registerItem(
   game: GameDefinition,
   next: SessionState,
-  raw: RegisterItemEffect,
+  effect: RegisterItemEffect,
   context?: EffectContext,
 ): string {
-  const parsedEffect = parseEffect(raw);
-  if (parsedEffect.type !== "REGISTER_ITEM") {
-    fail("Effect bukan REGISTER_ITEM");
-  }
-  const effect = parsedEffect;
   const usedIds = new Set([
     PLAYER_ID,
     game.id,
@@ -723,6 +824,8 @@ export function applyNarratorEffects(
   let definition: GameDefinition | undefined;
   let currentGame = game;
   const applied: string[] = [];
+  const lifecycleTransitions: NpcLifecycleTransition[] = [];
+  let effectIndex = 0;
   for (const effect of effects) {
     if (effect.type === "REGISTER_NPC" || effect.type === "REGISTER_ITEM") {
       definition ??= structuredClone(game);
@@ -732,20 +835,31 @@ export function applyNarratorEffects(
           ? registerNpc(currentGame, next, effect, context)
           : registerItem(currentGame, next, effect, context),
       );
+    } else if (effect.type === "NPC_LIFECYCLE_CHANGE") {
+      const from = npcLifecycleStatus(next, effect.npcId);
+      applied.push(applyNpcLifecycleChange(currentGame, next, effect, context));
+      lifecycleTransitions.push({
+        effectIndex,
+        npcId: effect.npcId,
+        from,
+        to: npcLifecycleStatus(next, effect.npcId),
+      });
     } else {
       applied.push(applyOne(currentGame, next, effect, context));
     }
+    effectIndex += 1;
   }
   return {
     state: next,
     applied,
+    lifecycleTransitions,
     ...(definition ? { definition } : {}),
   };
 }
 
 export function validateCheckRequest(
   game: GameDefinition,
-  _state: SessionState,
+  state: SessionState,
   params: CheckParams,
 ): string[] {
   const problems: string[] = [];
@@ -764,10 +878,15 @@ export function validateCheckRequest(
       problems.push(
         `NPC "${params.npcId}" tidak dikenal.${knownIds(game.npcs.map((entry) => entry.id))}`,
       );
-    } else if (npc.attributes?.[params.attributeId] === undefined) {
-      problems.push(
-        `NPC "${npc.name}" tidak memiliki atribut "${params.attributeId}"`,
-      );
+    } else {
+      if (state.world.npcLifecycle?.[npc.id] === "dead") {
+        problems.push(`NPC "${npc.name}" sudah mati.`);
+      }
+      if (npc.attributes?.[params.attributeId] === undefined) {
+        problems.push(
+          `NPC "${npc.name}" tidak memiliki atribut "${params.attributeId}"`,
+        );
+      }
     }
   }
   return problems;
@@ -793,6 +912,9 @@ export function runCheck(
       fail(
         `NPC "${params.npcId}" tidak dikenal.${knownIds(game.npcs.map((entry) => entry.id))}`,
       );
+    if (npcLifecycleStatus(state, npc.id) === "dead") {
+      fail(`NPC "${npc.name}" sudah mati`);
+    }
     const value = npc.attributes?.[params.attributeId];
     if (value === undefined) {
       fail(`NPC "${npc.name}" tidak memiliki atribut "${params.attributeId}"`);
@@ -848,442 +970,22 @@ export function useItem(
   return result;
 }
 
-export interface CheckRequest {
-  type: "check_request";
-  params: CheckParams;
-}
+/** Session payload consumers keep this name; the shape comes from the schema. */
+export type Choice = NarratorChoice;
 
-export interface Choice {
-  id: string;
-  label: string;
-}
-
-export interface NarrativeProposal {
-  type: "narrative";
-  narrative: string;
-  effects: TurnEffect[];
-  world?: {
-    location?: string;
-    locationId?: string;
-    time?: string;
-    scene?: string;
-  };
-  choices: Choice[];
-}
-
-export type TurnResponse = CheckRequest | NarrativeProposal;
-
-const CHECK_MODES: Record<string, true> = {
-  OFF: true,
-  LOW: true,
-  NORMAL: true,
-  HIGH: true,
-};
-
-function parseOperation(raw: unknown): EffectOperation {
-  if (raw === "ADD" || raw === "SUBTRACT" || raw === "SET") return raw;
-  fail("Operation harus ADD, SUBTRACT, atau SET");
-}
-
-function parseValue(raw: unknown): number {
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-  fail("Value harus angka finite");
-}
-
-function parseQuantityNumber(raw: unknown): number {
-  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 1) return raw;
-  fail("Quantity harus bilangan bulat minimal 1");
-}
-
-function parseRequiredText(raw: unknown, label: string): string {
-  if (typeof raw !== "string" || !raw.trim())
-    fail(`${label} harus string tidak kosong`);
-  return raw.trim();
-}
-
-function parseStringList(raw: unknown, label: string): string[] {
-  if (!Array.isArray(raw)) fail(`${label} harus array string`);
-  const entries: string[] = [];
-  for (const value of raw) entries.push(parseRequiredText(value, label));
-  return entries;
-}
-const ENTITY_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-const REGISTER_NPC_FIELDS = [
-  "type",
-  "id",
-  "name",
-  "description",
-  "personality",
-  "role",
-  "goals",
-];
-const REGISTER_ITEM_FIELDS = [
-  "type",
-  "id",
-  "name",
-  "description",
-  "stackable",
-  "maxStack",
-  "consumable",
-  "effects",
-  "tags",
-  "quantity",
-];
-const EFFECT_FIELDS: Record<string, readonly string[]> = {
-  ATTRIBUTE_CHANGE: ["type", "target", "operation", "value"],
-  RESOURCE_CHANGE: ["type", "target", "operation", "value"],
-  RELATIONSHIP_CHANGE: ["type", "target", "npcId", "operation", "value"],
-  ADD_ITEM: ["type", "target", "quantity"],
-  REMOVE_ITEM: ["type", "target", "quantity"],
-  ADD_FACT: ["type", "text", "visibility", "knownBy", "revealableTo"],
-  REMOVE_FACT: ["type", "target"],
-  DISCOVER_LORE: ["type", "loreId"],
-  REVEAL_FACT: ["type", "factId", "npcId"],
-  SET_FLAG: ["type", "target", "value"],
-  NPC_PRESENCE: ["type", "npcId", "present"],
-  REGISTER_NPC: REGISTER_NPC_FIELDS,
-  REGISTER_ITEM: REGISTER_ITEM_FIELDS,
-};
-
-function assertOnlyKeys(
-  object: Record<string, unknown>,
-  fields: readonly string[],
-  label: string,
-): void {
-  const unexpected = Object.keys(object).find((key) => !fields.includes(key));
-  if (unexpected) fail(`${label} contains unsupported field "${unexpected}"`);
-}
-
-function parseEffect(raw: unknown): TurnEffect {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    fail("Effect harus berupa object");
-  }
-  const obj = raw as Record<string, unknown>;
-  const type = obj.type;
-  if (typeof type !== "string" || !Object.hasOwn(EFFECT_FIELDS, type)) {
-    fail(`Tipe effect tidak dikenal: "${String(type)}"`);
-  }
-  assertOnlyKeys(obj, EFFECT_FIELDS[type], `Effect ${type}`);
-
-  switch (type) {
-    case "ATTRIBUTE_CHANGE":
-    case "RESOURCE_CHANGE":
-      return {
-        type,
-        target: parseRequiredText(obj.target, `${type}.target`),
-        operation: parseOperation(obj.operation),
-        value: parseValue(obj.value),
-      };
-    case "RELATIONSHIP_CHANGE":
-      return {
-        type,
-        target: parseRequiredText(obj.target, `${type}.target`),
-        npcId:
-          obj.npcId === undefined
-            ? undefined
-            : parseRequiredText(obj.npcId, `${type}.npcId`),
-        operation: parseOperation(obj.operation),
-        value: parseValue(obj.value),
-      };
-    case "ADD_ITEM":
-    case "REMOVE_ITEM":
-      return {
-        type,
-        target: parseRequiredText(obj.target, `${type}.target`),
-        quantity: parseQuantityNumber(obj.quantity),
-      };
-    case "ADD_FACT": {
-      const effect: Extract<ItemEffect, { type: "ADD_FACT" }> = {
-        type,
-        text: parseRequiredText(obj.text, "ADD_FACT.text"),
-      };
-      if (obj.visibility !== undefined) {
-        if (obj.visibility !== "public" && obj.visibility !== "private") {
-          fail("ADD_FACT.visibility harus public atau private");
-        }
-        effect.visibility = obj.visibility;
-      }
-      if (obj.knownBy !== undefined)
-        effect.knownBy = parseStringList(obj.knownBy, "ADD_FACT.knownBy");
-      if (obj.revealableTo !== undefined) {
-        effect.revealableTo = parseStringList(
-          obj.revealableTo,
-          "ADD_FACT.revealableTo",
-        );
-      }
-      return effect;
-    }
-    case "REMOVE_FACT":
-      return {
-        type,
-        target: parseRequiredText(obj.target, "REMOVE_FACT.target"),
-      };
-    case "DISCOVER_LORE":
-      return {
-        type,
-        loreId: parseRequiredText(obj.loreId, "DISCOVER_LORE.loreId"),
-      };
-    case "REVEAL_FACT":
-      return {
-        type,
-        factId: parseRequiredText(obj.factId, "REVEAL_FACT.factId"),
-        npcId: parseRequiredText(obj.npcId, "REVEAL_FACT.npcId"),
-      };
-    case "SET_FLAG":
-      if (typeof obj.value !== "boolean") fail("SET_FLAG.value harus boolean");
-      return {
-        type,
-        target: parseRequiredText(obj.target, "SET_FLAG.target"),
-        value: obj.value,
-      };
-    case "NPC_PRESENCE":
-      if (typeof obj.present !== "boolean")
-        fail("NPC_PRESENCE.present harus boolean");
-      return {
-        type,
-        npcId: parseRequiredText(obj.npcId, "NPC_PRESENCE.npcId"),
-        present: obj.present,
-      };
-    case "REGISTER_NPC": {
-      const id = parseRequiredText(obj.id, "REGISTER_NPC.id");
-      if (id.length > 128 || !ENTITY_ID_PATTERN.test(id)) {
-        fail("REGISTER_NPC.id tidak valid");
-      }
-      const name = parseRequiredText(obj.name, "REGISTER_NPC.name");
-      if (name.length > 100)
-        fail("REGISTER_NPC.name melebihi batas 100 karakter");
-      if (
-        !Array.isArray(obj.personality) ||
-        obj.personality.length > 6 ||
-        !Array.isArray(obj.goals) ||
-        obj.goals.length > 6
-      ) {
-        fail(
-          "REGISTER_NPC personality/goals harus array dengan maksimal 6 nilai",
-        );
-      }
-      const personality = parseStringList(
-        obj.personality,
-        "REGISTER_NPC.personality",
-      );
-      const goals = parseStringList(obj.goals, "REGISTER_NPC.goals");
-      for (const value of [...personality, ...goals]) {
-        if (value.length > 160)
-          fail("REGISTER_NPC teks melebihi batas 160 karakter");
-      }
-      const description =
-        obj.description === undefined
-          ? undefined
-          : parseRequiredText(obj.description, "REGISTER_NPC.description");
-      const role =
-        obj.role === undefined
-          ? undefined
-          : parseRequiredText(obj.role, "REGISTER_NPC.role");
-      if (description && description.length > 500) {
-        fail("REGISTER_NPC.description melebihi batas 500 karakter");
-      }
-      if (role && role.length > 120) {
-        fail("REGISTER_NPC.role melebihi batas 120 karakter");
-      }
-      return {
-        type,
-        id,
-        name,
-        personality,
-        goals,
-        ...(description === undefined ? {} : { description }),
-        ...(role === undefined ? {} : { role }),
-      };
-    }
-    case "REGISTER_ITEM": {
-      const id = parseRequiredText(obj.id, "REGISTER_ITEM.id");
-      if (id.length > 128 || !ENTITY_ID_PATTERN.test(id)) {
-        fail("REGISTER_ITEM.id tidak valid");
-      }
-      const name = parseRequiredText(obj.name, "REGISTER_ITEM.name");
-      if (name.length > 100)
-        fail("REGISTER_ITEM.name melebihi batas 100 karakter");
-      const description =
-        obj.description === undefined
-          ? undefined
-          : parseRequiredText(obj.description, "REGISTER_ITEM.description");
-      if (description && description.length > 500) {
-        fail("REGISTER_ITEM.description melebihi batas 500 karakter");
-      }
-      if (typeof obj.stackable !== "boolean")
-        fail("REGISTER_ITEM.stackable harus boolean");
-      if (typeof obj.consumable !== "boolean")
-        fail("REGISTER_ITEM.consumable harus boolean");
-      const maxStack =
-        obj.maxStack === undefined
-          ? undefined
-          : parseQuantityNumber(obj.maxStack);
-      if (!Array.isArray(obj.tags) || obj.tags.length > 8)
-        fail("REGISTER_ITEM.tags harus array dengan maksimal 8 nilai");
-      const tags: string[] = [];
-      for (const value of obj.tags) {
-        const tag = parseRequiredText(value, "REGISTER_ITEM.tags");
-        if (tag.length > 100)
-          fail("REGISTER_ITEM.tags melebihi batas 100 karakter");
-        tags.push(tag);
-      }
-      if (!Array.isArray(obj.effects) || obj.effects.length > 16)
-        fail("REGISTER_ITEM.effects harus array dengan maksimal 16 nilai");
-      const effects: ItemEffect[] = [];
-      for (const nested of obj.effects) {
-        const nestedType =
-          nested !== null &&
-          typeof nested === "object" &&
-          !Array.isArray(nested)
-            ? (nested as Record<string, unknown>).type
-            : undefined;
-        if (nestedType === "REGISTER_ITEM" || nestedType === "REGISTER_NPC") {
-          fail("REGISTER_ITEM.effects tidak boleh mendaftarkan entitas baru");
-        }
-        const parsed = parseEffect(nested);
-        if (parsed.type === "REGISTER_ITEM" || parsed.type === "REGISTER_NPC") {
-          fail("REGISTER_ITEM.effects tidak boleh mendaftarkan entitas baru");
-        }
-        effects.push(parsed);
-      }
-      return {
-        type,
-        id,
-        name,
-        stackable: obj.stackable,
-        consumable: obj.consumable,
-        effects,
-        tags,
-        quantity: parseQuantityNumber(obj.quantity),
-        ...(description === undefined ? {} : { description }),
-        ...(maxStack === undefined ? {} : { maxStack }),
-      };
-    }
-    default:
-      fail(`Tipe effect tidak dikenal: "${type}"`);
-  }
-}
-
-export function parseTurnResponse(raw: unknown): TurnResponse {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    fail("Respons AI bukan JSON object");
-  }
-  const obj = raw as Record<string, unknown>;
-
-  if (obj.requiresCheck === true) {
-    assertOnlyKeys(
-      obj,
-      ["requiresCheck", "attribute", "difficulty", "mode", "npcId"],
-      "Check request",
-    );
-    const attribute = obj.attribute;
-    const difficulty = obj.difficulty;
-    if (typeof attribute !== "string" || !attribute.trim()) {
-      fail("Check request membutuhkan attribute string");
-    }
-    if (typeof difficulty !== "number" || !Number.isFinite(difficulty)) {
-      fail("Check request membutuhkan difficulty angka");
-    }
-    const mode =
-      typeof obj.mode === "string" && Object.hasOwn(CHECK_MODES, obj.mode)
-        ? (obj.mode as CheckMode)
-        : "NORMAL";
-    const npcId =
-      obj.npcId === undefined ||
-      (typeof obj.npcId === "string" && !obj.npcId.trim())
-        ? undefined
-        : parseRequiredText(obj.npcId, "Check request npcId");
+/**
+ * Structural validation and normalization of one narrator response. Domain
+ * legality (ids, bounds, lore availability, checks) stays with
+ * applyNarratorEffects and the agent harness.
+ */
+export function parseNarratorResponse(raw: unknown): NarratorResponse {
+  try {
     return {
-      type: "check_request",
-      params: {
-        attributeId: attribute.trim(),
-        difficulty,
-        mode,
-        ...(npcId === undefined ? {} : { npcId }),
-      },
+      type: "narrative",
+      ...parseNarratorResponseContract(raw),
     };
+  } catch (error) {
+    if (error instanceof ZodError) fail(describeIssues(error));
+    throw error;
   }
-
-  const narrative = obj.narrative;
-  assertOnlyKeys(
-    obj,
-    ["narrative", "effects", "world", "choices"],
-    "Narrative response",
-  );
-  if (typeof narrative !== "string" || !narrative.trim()) {
-    fail("Respons AI membutuhkan narrative string");
-  }
-
-  const effects: TurnEffect[] = [];
-  if (obj.effects !== undefined) {
-    if (!Array.isArray(obj.effects)) fail("effects harus array");
-    for (const effect of obj.effects) effects.push(parseEffect(effect));
-  }
-
-  let world: NarrativeProposal["world"];
-  if (obj.world !== undefined && obj.world !== null) {
-    if (typeof obj.world !== "object" || Array.isArray(obj.world)) {
-      fail("world harus object");
-    }
-    const rawWorld = obj.world as Record<string, unknown>;
-    assertOnlyKeys(
-      rawWorld,
-      ["location", "locationId", "time", "scene"],
-      "world",
-    );
-    const worldText = (
-      key: "location" | "time" | "scene",
-    ): string | undefined => {
-      const value = rawWorld[key];
-      if (value === undefined) return undefined;
-      if (typeof value !== "string") fail(`world.${key} harus string`);
-      return value.trim() || undefined;
-    };
-    const location = worldText("location");
-    const time = worldText("time");
-    const scene = worldText("scene");
-    const locationId =
-      rawWorld.locationId === undefined
-        ? undefined
-        : parseRequiredText(rawWorld.locationId, "world.locationId");
-    if (location || locationId || time || scene) {
-      world = {
-        ...(location ? { location } : {}),
-        ...(locationId ? { locationId } : {}),
-        ...(time ? { time } : {}),
-        ...(scene ? { scene } : {}),
-      };
-    }
-  }
-
-  const choices: Choice[] = [];
-  if (obj.choices !== undefined) {
-    if (!Array.isArray(obj.choices)) fail("choices harus array");
-    if (obj.choices.length > 3) fail("choices maksimal berjumlah 3");
-    const ids = new Set<string>();
-    for (const rawChoice of obj.choices) {
-      if (
-        rawChoice === null ||
-        typeof rawChoice !== "object" ||
-        Array.isArray(rawChoice)
-      ) {
-        fail("Setiap choice harus berupa object");
-      }
-      const choice = rawChoice as Record<string, unknown>;
-      assertOnlyKeys(choice, ["id", "label"], "choice");
-      const label = parseRequiredText(choice.label, "choice.label");
-      const id = parseRequiredText(choice.id, "choice.id");
-      if (ids.has(id)) fail(`choice.id duplikat: "${id}"`);
-      ids.add(id);
-      choices.push({ id, label });
-    }
-  }
-
-  return {
-    type: "narrative",
-    narrative: narrative.trim(),
-    effects,
-    world,
-    choices,
-  };
 }

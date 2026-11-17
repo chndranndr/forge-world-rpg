@@ -976,6 +976,41 @@ test("template and save serializers preserve map, pins, private visibility and v
   assert.equal(restoredV1.messages[0].visibility, "private");
   assert.deepEqual(restoredV1.messages[0].knownBy, ["player"]);
 
+  const deadState = structuredClone(initialState);
+  deadState.world.npcLifecycle = { "npc-a": "dead" };
+  deadState.world.activeCharacters = world.sceneParticipants(
+    noLoreGame.worldMap,
+    deadState.world.locationId,
+    deadState.world.npcPresence,
+    noLoreGame.npcs.map((npc) => npc.id),
+    deadState.world.npcLifecycle,
+  );
+  const lifecycleSave = validation.createExportBundle(
+    { ...baseSession, state: deadState },
+    messages,
+    "2026-10-12T00:00:00.000Z",
+  );
+  assert.deepEqual(
+    validation.validateExportBundle(lifecycleSave).session.state.world,
+    deadState.world,
+  );
+  const impossiblePresence = structuredClone(lifecycleSave);
+  impossiblePresence.session.state.world.npcPresence = {
+    "npc-a": "present",
+  };
+  assert.throws(
+    () => validation.validateExportBundle(impossiblePresence),
+    validation.ImportError,
+  );
+  const unknownLifecycle = structuredClone(lifecycleSave);
+  unknownLifecycle.session.state.world.npcLifecycle = {
+    "npc-unknown": "dead",
+  };
+  assert.throws(
+    () => validation.validateExportBundle(unknownLifecycle),
+    validation.ImportError,
+  );
+
   const loreGame = game({ lorebookRefs: refs });
   const loreSession = {
     ...baseSession,
@@ -1043,9 +1078,9 @@ test("template and save serializers preserve map, pins, private visibility and v
 
 test("narrative choices allow zero or three and reject malformed or excessive lists", () => {
   const parse = (choices) =>
-    engine.parseTurnResponse({ narrative: "The turn completes.", choices });
+    engine.parseNarratorResponse({ narrative: "The turn completes.", choices });
   assert.deepEqual(
-    engine.parseTurnResponse({ narrative: "The turn completes." }).choices,
+    engine.parseNarratorResponse({ narrative: "The turn completes." }).choices,
     [],
   );
   assert.deepEqual(parse([]).choices, []);

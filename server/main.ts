@@ -32,16 +32,24 @@ import {
   type Message,
   type WorldLocation,
 } from "../shared/types.js";
+import { canSwitchQuest, parseQuestCommand } from "../shared/quest-domain.js";
 import { normalizeNarratorSystemPrompt } from "../shared/narrator-prompt.js";
 import { MAX_LOREBOOK_BYTES } from "../shared/lore.js";
 import { sceneParticipants } from "../shared/world.js";
 import { exportTemplate } from "../shared/template.js";
+import {
+  parseWorldSeedRequest,
+  WorldSeedShapeError,
+  type WorldSeedRequest,
+} from "../shared/story-seed.js";
+import { generateWorldSeed, WORLD_SEED_TIMEOUT_MS } from "./world-seed.js";
 import type { AiProfile } from "../shared/ai-profile.js";
 import {
   ConflictError,
   CorruptDatabaseError,
   DatabaseError,
   GameDatabase,
+  SCHEMA_VERSION,
   NotFoundError,
   ValidationError,
   type MigrationReceipt,
@@ -697,8 +705,14 @@ function providerModel(ai: AiConfig, key: string, baseURL?: string) {
     );
   if (ai.provider === "gemini")
     return createGoogleGenerativeAI({ apiKey: key })(ai.model);
-  if (ai.provider === "openrouter")
-    return createOpenRouter({ apiKey: key })(ai.model);
+  if (ai.provider === "openrouter") {
+    const openrouter = createOpenRouter({ apiKey: key });
+    return ai.model.toLowerCase().startsWith("google/gemini-")
+      ? openrouter.chat(ai.model, {
+          provider: { order: ["google-ai-studio"], allow_fallbacks: false },
+        })
+      : openrouter.chat(ai.model);
+  }
   throw new ValidationError("Provider tidak dikenal.");
 }
 
@@ -895,7 +909,7 @@ function publicLoreEntry(
   };
 }
 
-function playerWorld(db: GameDatabase, session: GameSession) {
+function playerWorld(db: GameDatabase, session: StoredSession) {
   const map = db.getWorldMap(session);
   const world = session.state.world;
   const locationId = world.locationId;
@@ -927,6 +941,7 @@ function playerWorld(db: GameDatabase, session: GameSession) {
     locationId,
     world.npcPresence,
     session.definitionSnapshot.npcs.map((npc) => npc.id),
+    world.npcLifecycle,
   )
     .filter((id) => id !== PLAYER_ID)
     .flatMap((id) => {
@@ -1021,6 +1036,7 @@ function playerWorld(db: GameDatabase, session: GameSession) {
   }
   const locationName = current?.name || world.location;
   return {
+    revision: session.revision,
     location:
       locationName.trim() === ""
         ? null
@@ -1279,7 +1295,7 @@ export function createHttpServer(
           if (pathname === "/api/health" && method === "GET") {
             jsonResponse(response, 200, {
               status: "ok",
-              schemaVersion: 5,
+              schemaVersion: SCHEMA_VERSION,
               nodeVersion: process.versions.node,
             });
             return;
@@ -1424,6 +1440,7 @@ export function createHttpServer(
           }
           if (pathname === "/api/sessions/start" && method === "POST") {
             const input = objectBody(body, [
+              "requestId",
               "definition",
               "expectedGameRevision",
               "ai",
@@ -1448,6 +1465,7 @@ export function createHttpServer(
               }
             }
             const started = db.startSessionForDefinition({
+              requestId: requiredString(input.requestId, "requestId"),
               definition: input.definition,
               ...(input.expectedGameRevision === undefined
                 ? {}
@@ -1786,6 +1804,122 @@ export function createHttpServer(
             }
             return;
           }
+          if (pathname === "/api/ai/world-seed" && method === "POST") {
+            let seedRequest: WorldSeedRequest;
+            try {
+              seedRequest = parseWorldSeedRequest(body);
+            } catch (error) {
+              throw new ValidationError(
+                error instanceof Error
+                  ? error.message
+                  : "Request draft tidak valid.",
+              );
+            }
+            let ai: AiConfig;
+            let key: string | undefined;
+            let baseURL: string | undefined;
+            if (seedRequest.profileId !== undefined) {
+              // Only an existing server-side profile can name a custom
+              // endpoint or a stored credential; the browser never sends
+              // either value.
+              const profile = db.getAiProfile(seedRequest.profileId);
+              if (!profile) {
+                throw new NotFoundError("Profil AI tidak ditemukan.");
+              }
+              // The generator instruction is server-owned: a profile
+              // contributes provider, model and credential/endpoint only.
+              ai = { provider: profile.provider, model: profile.model };
+              key = credentialKey(profile.credentialId);
+              if (profile.provider === "custom") baseURL = profile.baseURL;
+              else if (!key) {
+                throw new HttpError(
+                  "API key profil AI belum dikonfigurasi di server.",
+                  503,
+                  "PROVIDER_NOT_CONFIGURED",
+                );
+              }
+            } else if (seedRequest.provider === "custom") {
+              throw new HttpError(
+                "Pilih profil AI untuk provider custom.",
+                400,
+                "AI_PROFILE_REQUIRED",
+              );
+            } else {
+              ai = {
+                provider: seedRequest.provider,
+                model: seedRequest.model,
+              };
+              key = providerKey(seedRequest.provider);
+              if (!key) {
+                throw new HttpError(
+                  "Credential provider belum dikonfigurasi di server.",
+                  503,
+                  "PROVIDER_NOT_CONFIGURED",
+                );
+              }
+            }
+            const record = db.startAiRequest({
+              kind: "world_seed",
+              attempt: 1,
+              provider: ai.provider,
+              model: ai.model,
+            });
+            const startedAt = performance.now();
+            const controller = new AbortController();
+            const timeout = setTimeout(
+              () => controller.abort(),
+              WORLD_SEED_TIMEOUT_MS,
+            );
+            let usage:
+              | {
+                  inputTokens: number | null;
+                  outputTokens: number | null;
+                  totalTokens: number | null;
+                }
+              | undefined;
+            let result: Awaited<ReturnType<typeof generateWorldSeed>>;
+            try {
+              result = await generateWorldSeed({
+                model: providerModel(ai, key ?? "", baseURL),
+                request: seedRequest,
+                abortSignal: controller.signal,
+                onUsage: (value) => {
+                  usage = value;
+                },
+              });
+            } catch (error) {
+              db.finishAiRequest(record.id, {
+                status:
+                  error instanceof WorldSeedShapeError ? "failed" : "unknown",
+                ...(usage === undefined ? {} : { usage }),
+                latencyMs: Math.round(performance.now() - startedAt),
+              });
+              if (error instanceof HttpError) throw error;
+              if (error instanceof WorldSeedShapeError) {
+                throw new HttpError(
+                  "Model tidak menghasilkan draft yang valid. Coba lagi.",
+                  502,
+                  "AI_RESPONSE_INVALID",
+                  true,
+                );
+              }
+              throw new HttpError(
+                "Pembuatan draft dari premis gagal. Periksa model, credential, dan koneksi server.",
+                502,
+                "AI_PROVIDER_ERROR",
+                true,
+              );
+            } finally {
+              clearTimeout(timeout);
+            }
+            db.finishAiRequest(record.id, {
+              status: "succeeded",
+              ...(usage === undefined ? {} : { usage }),
+              latencyMs: Math.round(performance.now() - startedAt),
+            });
+            jsonResponse(response, 200, result);
+            return;
+          }
           if (pathname === "/api/backups" && method === "GET") {
             jsonResponse(response, 200, backupFiles(backupDirectory));
             return;
@@ -1828,8 +1962,14 @@ export function createHttpServer(
             if (sub === "sessions" && method === "POST") {
               const input = objectBody(
                 body,
-                ["expectedGameRevision", "name", "profileId", "ai"],
-                ["expectedGameRevision"],
+                [
+                  "requestId",
+                  "expectedGameRevision",
+                  "name",
+                  "profileId",
+                  "ai",
+                ],
+                ["requestId", "expectedGameRevision"],
               );
               const hasAi = input.ai !== undefined;
               const hasProfile = input.profileId !== undefined;
@@ -1850,6 +1990,7 @@ export function createHttpServer(
                 }
               }
               const session = db.startSavedSession({
+                requestId: requiredString(input.requestId, "requestId"),
                 gameId: id,
                 expectedGameRevision: requiredRevision(
                   input.expectedGameRevision,
@@ -1998,6 +2139,125 @@ export function createHttpServer(
               const session = db.getSession(id);
               if (!session) throw new NotFoundError("Session tidak ditemukan.");
               jsonResponse(response, 200, playerWorld(db, session));
+              return;
+            }
+            if (action === "quests" && method === "GET") {
+              strictQuery(url, []);
+              const session = db.getSession(id);
+              if (!session) throw new NotFoundError("Session tidak ditemukan.");
+              const questState = db.getQuestSessionState(id);
+              const worldMap = db.getWorldMap(session);
+              const activeCharacters = worldMap
+                ? sceneParticipants(
+                    worldMap,
+                    session.state.world.locationId,
+                    session.state.world.npcPresence,
+                    session.definitionSnapshot.npcs.map((npc) => npc.id),
+                    session.state.world.npcLifecycle,
+                  )
+                : session.state.world.activeCharacters.filter(
+                    (npcId) =>
+                      session.state.world.npcLifecycle?.[npcId] !== "dead",
+                  );
+              const quests = questState.progress.flatMap((progress) => {
+                const definition = questState.definitions.find(
+                  (entry) => entry.id === progress.questId,
+                );
+                if (!definition) return [];
+                const switchableFrom = questState.progress.find((source) =>
+                  canSwitchQuest(
+                    questState,
+                    source.questId,
+                    definition.id,
+                    activeCharacters,
+                  ),
+                )?.questId;
+                if (progress.status === "locked" && !switchableFrom) return [];
+                if (
+                  progress.status === "available" &&
+                  definition.issuerNpcId &&
+                  !activeCharacters.includes(definition.issuerNpcId)
+                )
+                  return [];
+                return [
+                  {
+                    id: definition.id,
+                    title: definition.title,
+                    ...(definition.description === undefined
+                      ? {}
+                      : { description: definition.description }),
+                    status: progress.status,
+                    ...(switchableFrom === undefined ? {} : { switchableFrom }),
+                    ...(definition.exclusiveGroupId === undefined
+                      ? {}
+                      : { exclusiveGroupId: definition.exclusiveGroupId }),
+                    stages: progress.stages.flatMap((stage) => {
+                      if (
+                        stage.status === "locked" ||
+                        stage.status === "skipped"
+                      )
+                        return [];
+                      const spec = definition.stages.find(
+                        (entry) => entry.id === stage.stageId,
+                      );
+                      if (!spec) return [];
+                      return [
+                        {
+                          title: spec.title,
+                          status: stage.status,
+                          objectives: stage.objectives.flatMap((objective) => {
+                            const item = spec.objectives.find(
+                              (entry) => entry.id === objective.objectiveId,
+                            );
+                            return item
+                              ? [
+                                  {
+                                    description: item.description,
+                                    complete: objective.complete,
+                                  },
+                                ]
+                              : [];
+                          }),
+                        },
+                      ];
+                    }),
+                  },
+                ];
+              });
+              jsonResponse(response, 200, {
+                revision: session.revision,
+                quests,
+              });
+              return;
+            }
+            if (action === "quests/commands" && method === "POST") {
+              const input = objectBody(
+                body,
+                ["requestId", "expectedRevision", "command"],
+                ["requestId", "expectedRevision", "command"],
+              );
+              let command;
+              try {
+                command = parseQuestCommand(input.command);
+              } catch (error) {
+                throw new ValidationError(
+                  error instanceof Error
+                    ? error.message
+                    : "Quest command tidak valid.",
+                );
+              }
+              jsonResponse(
+                response,
+                202,
+                publicRun(
+                  startSessionRun(db, {
+                    sessionId: id,
+                    requestId: validateRequestId(input.requestId),
+                    expectedRevision: requiredRevision(input.expectedRevision),
+                    work: { kind: "quest_command", command },
+                  }),
+                ),
+              );
               return;
             }
             if (action === "messages" && method === "GET") {

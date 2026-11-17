@@ -10,7 +10,8 @@ const CACHE_TTL = "300s";
 const EXPIRY_SAFETY_MS = 5_000;
 const MAX_RECORDS = 32;
 const CACHE_NAME = /^cachedContents\/[A-Za-z0-9_-]+$/;
-const ELIGIBLE_MODEL = /^gemini-(?:2\.5|3)(?:[.-][A-Za-z0-9][A-Za-z0-9.-]*)?$/i;
+const ELIGIBLE_MODEL =
+  /^gemini-(?:2\.5|3|4-hydrogen)(?:[.-][A-Za-z0-9][A-Za-z0-9.-]*)?$/i;
 
 export const CONTEXT_CACHE_MESSAGE =
   "Cache konteks Gemini tidak tersedia. Periksa konfigurasi provider atau nonaktifkan cache eksplisit.";

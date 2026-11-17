@@ -21,7 +21,15 @@ import type {
   WorldState,
 } from "../shared/types";
 import type { Choice } from "../shared/engine";
+import type { QuestStageStatus, QuestStatus } from "../shared/quest-domain";
 import type { AiProfile, AiProfileInput } from "../shared/ai-profile";
+import { createUuid } from "../shared/uuid";
+import {
+  parseStorySeed,
+  parseWorldSeedCandidate,
+  type WorldSeedRequest,
+  type WorldSeedResponse,
+} from "../shared/story-seed";
 
 export interface Versioned<T> {
   value: T;
@@ -137,6 +145,7 @@ export interface SessionWorldPerson extends Pick<
 }
 
 export interface SessionWorldView {
+  revision: number;
   location: { id?: string; name: string; summary?: string } | null;
   locations: Array<Pick<WorldLocation, "id" | "name" | "parentId" | "summary">>;
   people: SessionWorldPerson[];
@@ -144,6 +153,36 @@ export interface SessionWorldView {
   activities: SessionLoreEntry[];
   discoveries: SessionLoreEntry[];
 }
+
+export interface SessionQuestObjective {
+  description: string;
+  complete: boolean;
+}
+
+export interface SessionQuestStage {
+  title: string;
+  status: QuestStageStatus;
+  objectives: SessionQuestObjective[];
+}
+
+export interface SessionQuest {
+  id: string;
+  title: string;
+  description?: string;
+  status: QuestStatus;
+  stages: SessionQuestStage[];
+  exclusiveGroupId?: string;
+  switchableFrom?: string;
+}
+
+export interface SessionQuestList {
+  revision: number;
+  quests: SessionQuest[];
+}
+
+export type QuestCommand =
+  | { type: "accept" | "abandon"; questId: string }
+  | { type: "switch_side"; fromQuestId: string; toQuestId: string };
 
 export interface LorebookList {
   packs: LorePackHeader[];
@@ -305,14 +344,70 @@ export function updateGame(
   );
 }
 
+function withStartLock<T>(
+  gameId: string,
+  action: () => Promise<T>,
+): Promise<T> {
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.locks?.request !== "function" ||
+    typeof globalThis.crypto?.subtle === "undefined"
+  ) {
+    return Promise.reject(
+      new Error(
+        "Web Locks atau Web Crypto tidak tersedia. Buka aplikasi melalui http://127.0.0.1:5173 untuk memulai sesi tanpa risiko duplikasi.",
+      ),
+    );
+  }
+  return navigator.locks.request(
+    `fworld:start:${gameId}`,
+    { ifAvailable: true },
+    (lock) => {
+      if (!lock)
+        throw new Error("Operasi sesi dunia ini masih diproses di tab lain.");
+      return action();
+    },
+  );
+}
+
+function clearStartStorage(gameId: string): void {
+  let failed = false;
+  for (const storage of [() => localStorage, () => sessionStorage]) {
+    try {
+      storage().removeItem(`fworld:start:${gameId}`);
+    } catch {
+      failed = true;
+    }
+  }
+  if (failed) {
+    try {
+      window.alert(
+        "Operasi berhasil, tetapi penyimpanan browser tidak dapat dibersihkan. Hapus data situs secara manual.",
+      );
+    } catch {
+      console.warn(
+        "Operasi berhasil, tetapi penyimpanan browser tidak dapat dibersihkan.",
+      );
+    }
+  }
+}
+
 export function deleteGame(
   id: string,
   expectedRevision: number,
 ): Promise<void> {
-  return api(
-    `/games/${encodeURIComponent(id)}`,
-    json("DELETE", { expectedRevision }),
-  );
+  const remove = async () => {
+    await api<void>(
+      `/games/${encodeURIComponent(id)}`,
+      json("DELETE", { expectedRevision }),
+    );
+    clearStartStorage(id);
+  };
+  return typeof navigator !== "undefined" &&
+    typeof navigator.locks?.request === "function" &&
+    typeof globalThis.crypto?.subtle !== "undefined"
+    ? withStartLock(id, remove)
+    : remove();
 }
 export function duplicateGame(
   id: string,
@@ -330,31 +425,92 @@ export function listSessions(gameId: string): Promise<SessionSummaryRecord[]> {
 
 export function startSession(
   definition: GameDefinition,
+  requestId: string,
   expectedGameRevision: number | undefined,
   source:
     { ai: AiConfig; profileId?: never } | { profileId: string; ai?: never },
 ): Promise<{ game: GameRecord; session: SessionRecord }> {
   return api(
     "/sessions/start",
-    json("POST", { definition, expectedGameRevision, ...source }),
+    json("POST", { requestId, definition, expectedGameRevision, ...source }),
   );
 }
 
-export function startSavedSession(
+export async function startSavedSession(
   gameId: string,
   expectedGameRevision: number,
   source:
     { ai: AiConfig; profileId?: never } | { profileId: string; ai?: never },
   name?: string,
 ): Promise<SessionRecord> {
-  return api(
-    `/games/${encodeURIComponent(gameId)}/sessions`,
-    json("POST", {
-      expectedGameRevision,
-      ...(name === undefined ? {} : { name }),
-      ...source,
-    }),
-  );
+  const key = `fworld:start:${gameId}`;
+  const payload = {
+    expectedGameRevision,
+    ...(name === undefined ? {} : { name }),
+    ...source,
+  };
+  const serialized = JSON.stringify(payload);
+  return withStartLock(gameId, async () => {
+    const fingerprint = Array.from(
+      new Uint8Array(
+        await crypto.subtle.digest(
+          "SHA-256",
+          new TextEncoder().encode(serialized),
+        ),
+      ),
+      (byte) => byte.toString(16).padStart(2, "0"),
+    ).join("");
+    const previous = localStorage.getItem(key);
+    let intent: { requestId: string; fingerprint: string };
+    if (previous !== null) {
+      intent = JSON.parse(previous);
+      if (intent.fingerprint !== fingerprint) {
+        if (
+          window.confirm(
+            "Pilihan berbeda dari permintaan yang belum dipastikan. Abaikan permintaan lama? Memulai lagi dapat membuat sesi baru.",
+          )
+        ) {
+          localStorage.removeItem(key);
+        }
+        throw new Error(
+          "Kembalikan pilihan permintaan sebelumnya untuk mencoba lagi, atau abaikan permintaan lama secara sadar.",
+        );
+      }
+    } else {
+      intent = { requestId: createUuid(), fingerprint };
+      localStorage.setItem(key, JSON.stringify(intent));
+    }
+    try {
+      const result = await api<SessionRecord>(
+        `/games/${encodeURIComponent(gameId)}/sessions`,
+        json("POST", { requestId: intent.requestId, ...payload }),
+      );
+      if (!result?.value?.id)
+        throw new Error("Respons sesi tidak valid; coba lagi.");
+      clearStartStorage(gameId);
+      return result;
+    } catch (error: unknown) {
+      if (
+        error instanceof ApiError &&
+        (error.code === "START_RECEIPT_UNAVAILABLE" ||
+          error.code === "START_REQUEST_CONFLICT") &&
+        window.confirm(
+          "Permintaan lama tidak dapat dipulihkan. Abaikan permintaan ini? Memulai lagi dapat membuat sesi baru.",
+        )
+      ) {
+        localStorage.removeItem(key);
+      } else if (
+        error instanceof ApiError &&
+        error.status >= 400 &&
+        error.status < 500 &&
+        error.code !== "INVALID_RESPONSE" &&
+        error.code !== "START_RECEIPT_UNAVAILABLE" &&
+        error.code !== "START_REQUEST_CONFLICT"
+      )
+        localStorage.removeItem(key);
+      throw error;
+    }
+  });
 }
 
 export function getSession(id: string): Promise<SessionSummaryRecord> {
@@ -507,6 +663,22 @@ export function useItem(
   );
 }
 
+export function getSessionQuests(sessionId: string): Promise<SessionQuestList> {
+  return api(`/sessions/${encodeURIComponent(sessionId)}/quests`);
+}
+
+export function commandSessionQuest(
+  sessionId: string,
+  requestId: string,
+  expectedRevision: number,
+  command: QuestCommand,
+): Promise<RunRecord> {
+  return api(
+    `/sessions/${encodeURIComponent(sessionId)}/quests/commands`,
+    json("POST", { requestId, expectedRevision, command }),
+  );
+}
+
 export function getRun(
   sessionId: string,
   requestId: string,
@@ -628,6 +800,18 @@ export function applySessionAiProfile(
     `/sessions/${encodeURIComponent(sessionId)}/ai-profile`,
     json("PUT", { expectedRevision, profileId }),
   );
+}
+
+export function generateWorldSeed(
+  input: WorldSeedRequest,
+): Promise<WorldSeedResponse> {
+  return api("/ai/world-seed", json("POST", input)).then((body) => {
+    const value = body as Partial<WorldSeedResponse> | null;
+    return {
+      candidate: parseWorldSeedCandidate(value?.candidate),
+      seed: parseStorySeed(value?.seed),
+    };
+  });
 }
 
 export function testAiConnection(

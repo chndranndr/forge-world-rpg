@@ -1,3 +1,11 @@
+import type {
+  QuestCatalog,
+  QuestPortableRecords as DomainQuestPortableRecords,
+  QuestSessionState,
+} from "./quest-domain.js";
+import type { StorySeed } from "./story-seed.js";
+import type { PortableWorldEvents } from "./world-events.js";
+
 export type ProviderId = "gemini" | "openrouter" | "custom";
 
 export const PLAYER_ID = "player";
@@ -74,6 +82,12 @@ export type ItemEffect =
   | { type: "REVEAL_FACT"; factId: string; npcId: string }
   | { type: "SET_FLAG"; target: string; value: boolean }
   | { type: "NPC_PRESENCE"; npcId: string; present: boolean };
+export type NpcLifecycleStatus = "alive" | "dead";
+export type NpcLifecycleEffect = {
+  type: "NPC_LIFECYCLE_CHANGE";
+  npcId: string;
+  transition: "ALIVE_TO_DEAD" | "DEAD_TO_ALIVE";
+};
 export type RegisterNpcEffect = {
   type: "REGISTER_NPC";
   id: string;
@@ -89,7 +103,8 @@ export type RegisterItemEffect = ItemDefinition & {
   quantity: number;
 };
 
-export type TurnEffect = ItemEffect | RegisterNpcEffect | RegisterItemEffect;
+export type TurnEffect =
+  ItemEffect | NpcLifecycleEffect | RegisterNpcEffect | RegisterItemEffect;
 
 export interface ItemDefinition {
   id: string;
@@ -149,6 +164,7 @@ export interface Scenario {
   turnLength?: "short" | "medium" | "long";
   pointOfView?: "second-person" | "limited-third-person";
   contentLimits?: string;
+  seed?: StorySeed;
 }
 
 export interface StartingInventoryEntry {
@@ -275,6 +291,7 @@ export type NpcPresenceValue =
   "present" | "absent" | { locationId: string; present?: boolean };
 
 export type NpcPresence = Record<string, NpcPresenceValue>;
+export type NpcLifecycle = Record<string, NpcLifecycleStatus>;
 
 export interface StorySummary {
   sessionId: string;
@@ -318,6 +335,28 @@ export type AgentTraceCacheReason =
   | "capacity"
   | "busy";
 
+// How the final narrative was obtained: schema-enforced output, plain legacy
+// text, or a legacy text retry after the provider refused schema output.
+export type AgentTraceOutputMode = "structured" | "legacy" | "legacy_fallback";
+
+// Stable failure categories. Traces written before structured output existed
+// carry no classification at all, which stays distinguishable from "accepted".
+export type AgentTraceClassification =
+  | "schema_invalid"
+  | "json_syntax_invalid"
+  | "response_schema_invalid"
+  | "tool_input_invalid"
+  | "tool_name_unknown"
+  | "tool_arguments_invalid"
+  | "tool_unavailable"
+  | "effect_id_invalid"
+  | "domain_rejected"
+  | "content_filtered"
+  | "output_truncated"
+  | "timeout"
+  | "provider_incompatible"
+  | "provider_error";
+
 export type AgentTraceEvent =
   | {
       kind: "model";
@@ -326,6 +365,9 @@ export type AgentTraceEvent =
       phase: "initial" | "repair";
       status: "started" | "succeeded" | "failed";
       finishReason: AgentTraceFinishReason | null;
+      // Optional so pre-cutover traces stay readable; absent means unrecorded.
+      outputMode?: AgentTraceOutputMode | null;
+      classification?: AgentTraceClassification | null;
     }
   | {
       kind: "tool";
@@ -334,6 +376,7 @@ export type AgentTraceEvent =
       status: "succeeded" | "failed";
       resultChars: number | null;
       reason: string | null;
+      classification?: AgentTraceClassification | null;
     }
   | {
       kind: "validation";
@@ -341,8 +384,19 @@ export type AgentTraceEvent =
       status: "accepted" | "rejected";
       reason: string | null;
       textChars: number;
+      // Optional: old traces omit it; new runs set the final provider attempt.
+      attempt?: number;
+      classification?: AgentTraceClassification | null;
     }
   | { kind: "repair"; elapsedMs: number }
+  | {
+      kind: "outcome";
+      elapsedMs: number;
+      status: "accepted" | "failed";
+      classification: AgentTraceClassification | null;
+      attempt: number | null;
+      outputMode: AgentTraceOutputMode | null;
+    }
   | {
       kind: "cache";
       elapsedMs: number;
@@ -354,10 +408,34 @@ export type AgentTraceEvent =
 
 export interface AgentTrace {
   events: AgentTraceEvent[];
+  version?: 1;
   dropped: number;
 }
 
 export type MessageVisibility = "public" | "private";
+export type QuestMemoryTransition =
+  | { kind: "offered" }
+  | { kind: "accepted" }
+  | { kind: "objective_completed"; stageId: string; objectiveId: string }
+  | { kind: "stage_completed"; stageId: string }
+  | { kind: "completed" }
+  | { kind: "failed" }
+  | { kind: "abandoned" };
+
+export interface QuestMemoryNote {
+  id: string;
+  eventId: string;
+  runId: string;
+  revision: number;
+  actor: string;
+  sequence: number;
+  visibility: MessageVisibility;
+  knownBy: string[];
+  occurredAt: string;
+  questId: string;
+  transition: QuestMemoryTransition;
+  content: string;
+}
 
 export interface GameDefinition {
   id: string;
@@ -381,6 +459,7 @@ export interface GameDefinition {
   worldMap?: WorldMap;
   startingLocationId?: string;
   lorebookRefs?: LorebookRef[];
+  questCatalog?: QuestCatalog;
   updatedAt: string;
 }
 
@@ -393,6 +472,7 @@ export interface WorldState {
   flags?: Record<string, boolean>;
   discoveredLoreIds?: string[];
   npcPresence?: NpcPresence;
+  npcLifecycle?: NpcLifecycle;
 }
 
 export type FactVisibility = "public" | "private";
@@ -479,6 +559,8 @@ export interface Message {
 export const EXPORT_FORMAT = "fworld-save";
 export const EXPORT_VERSION = 1;
 export const EXPORT_VERSION_WITH_LORE = 2;
+export const EXPORT_VERSION_WITH_QUEST = 3;
+export const EXPORT_VERSION_WITH_WORLD_EVENTS = 4;
 
 interface ExportBundleBase {
   format: typeof EXPORT_FORMAT;
@@ -488,11 +570,73 @@ interface ExportBundleBase {
   messages: Message[];
 }
 
+export interface QuestReplayEvidenceV1 {
+  version: 1;
+  runId: string;
+  revision: number;
+  beforeSnapshot: QuestSessionState;
+  evaluationStates: Array<{ sequence: number; state: SessionState }>;
+  definitionSnapshot: GameDefinition;
+}
+
+export interface QuestReplayEvidenceV2 {
+  version: 2;
+  runId: string;
+  revision: number;
+  firstSequence: number;
+  beforeSnapshot: QuestSessionState;
+  actionState: SessionState;
+  preActionState?: SessionState;
+  runMessageIds: string[];
+  actionMessageId?: string;
+  definitionSnapshot: GameDefinition;
+}
+
+export type QuestReplayEvidence = QuestReplayEvidenceV1 | QuestReplayEvidenceV2;
+
+export interface PortableQuestRecords extends DomainQuestPortableRecords {
+  memoryNotes: QuestMemoryNote[];
+}
+
+export type PortableQuestReplayEvidence =
+  | (Omit<QuestReplayEvidenceV1, "definitionSnapshot"> & {
+      definitionIndex: number;
+    })
+  | (Omit<QuestReplayEvidenceV2, "definitionSnapshot"> & {
+      definitionIndex: number;
+    });
+
+export interface PortableQuestSave {
+  version: 5;
+  snapshot: QuestSessionState;
+  records: PortableQuestRecords;
+  replayCoverage: "complete" | "legacy-incomplete";
+  npcLifecycleCoverage: "complete" | "legacy-incomplete";
+  definitionSnapshots: GameDefinition[];
+  replayEvidence: PortableQuestReplayEvidence[];
+}
+
 export type ExportBundle =
-  | (ExportBundleBase & { version: 1; loreDependencies?: never })
+  | (ExportBundleBase & {
+      version: typeof EXPORT_VERSION;
+      loreDependencies?: never;
+      quest?: never;
+    })
   | (ExportBundleBase & {
       version: typeof EXPORT_VERSION_WITH_LORE;
       loreDependencies: LoreDependency[];
+      quest?: never;
+    })
+  | (ExportBundleBase & {
+      version: typeof EXPORT_VERSION_WITH_QUEST;
+      loreDependencies?: LoreDependency[];
+      quest: PortableQuestSave;
+    })
+  | (ExportBundleBase & {
+      version: typeof EXPORT_VERSION_WITH_WORLD_EVENTS;
+      loreDependencies?: LoreDependency[];
+      quest?: PortableQuestSave;
+      worldEvents: PortableWorldEvents;
     });
 
 export const TEMPLATE_FORMAT = "fworld-template";

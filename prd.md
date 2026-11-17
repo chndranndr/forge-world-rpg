@@ -285,6 +285,8 @@ Continue Story
 
 User dapat membuat game baru.
 
+Pemain dapat membuat draft dari premis singkat dan arahan opsional. Mode Emergent mengikuti inisiatif pemain, Guided memakai tujuan sebagai preferensi, dan Directed memakai tonggak sebagai sasaran yang dapat berubah ketika pemain menyimpang. Hasil generasi harus dapat ditinjau dan disunting sebelum disimpan; sesi yang telah dimulai mempertahankan snapshot-nya.
+
 Fields:
 
 ```text
@@ -888,21 +890,7 @@ Pilihan aksi yang tersedia tampil bersama kolom aksi bebas setelah scene tersedi
 
 # 23. Action Interpretation
 
-Setiap player message dianalisis LLM.
-
-LLM menentukan apakah tindakan:
-
-```text
-normal interaction
-
-requires attribute check
-
-uses item
-
-changes resource
-
-potentially changes relationship
-```
+Setiap player message ditafsirkan oleh narrator agent di server. Untuk tindakan yang memerlukan attribute check, narrator dapat memanggil native tool `run_check`; request ini bukan field dalam JSON respons narrator.
 
 Example player action:
 
@@ -910,17 +898,19 @@ Example player action:
 I try to convince Aiko that I never entered the storage room.
 ```
 
-AI may produce:
+Illustrative native tool input:
 
 ```json
 {
-  "action": {
-    "requiresCheck": true,
-    "attribute": "deception",
-    "difficulty": 7
-  }
+  "attributeId": "deception",
+  "difficulty": 7,
+  "mode": "NORMAL"
 }
 ```
+
+Server memvalidasi target terhadap snapshot aktif dan menjalankan check melalui game engine. Maksimal satu check berbeda diizinkan per run; pengulangan parameter yang sama memakai hasil yang sama. Hasil engine kembali ke narrator untuk menghasilkan narasi akhir.
+
+JSON respons narrator berisi `narrative`, `effects`, dan field opsional `world` serta `choices`; `requiresCheck` dan `check_request` bukan bagian dari kontrak.
 
 ---
 
@@ -1518,35 +1508,22 @@ Return Response
 
 ---
 
-# 41. Two-Step LLM Flow — Optional
-
-Untuk reliability lebih tinggi:
-
-```text
-1. Interpret player action
-
-2. Resolve deterministic state
-
-3. Generate narrative
-```
-
-Example:
+# 41. Native Tool-Based Check Flow
 
 ```text
 Player Input
      ↓
-LLM Action Parser
+Narrator Agent
+     ↔ run_check (optional, server-owned)
      ↓
-Game Engine
+Engine Check Result
      ↓
-LLM Narrator
+Narrator Final Response
 ```
 
-Untuk interaksi tanpa attribute check, gunakan **satu model call** yang menghasilkan narrative dan proposed changes.
+Narrator dapat memanggil `run_check` selama turn ketika sebuah aksi memerlukan attribute check. Server memvalidasi argumen terhadap session snapshot, menghitung hasil dengan game engine, dan mengembalikan hasil itu ke agent dalam run yang sama. Opening tidak mengekspos tool tersebut.
 
-Jika model meminta attribute check, engine menghitung hasilnya terlebih dahulu, lalu call kedua menghasilkan narrative berdasarkan hasil tersebut. Jangan menampilkan hasil check buatan model sebelum engine menghitungnya.
-
-Ini tetap satu model dengan dua request bila diperlukan, bukan multi-agent architecture.
+Respons final narrator tidak mengulang atau menentukan hasil check; engine tetap menjadi sumber kebenaran untuk resolution dan perubahan state. Satu provider/model dipertahankan sepanjang run, termasuk tool call dan repair yang masih diizinkan budget.
 
 ---
 

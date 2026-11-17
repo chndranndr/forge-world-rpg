@@ -89,7 +89,6 @@
         "tests/server-db.test.mjs",
         "tests/upgrade-storage.test.mjs",
         "tests/settings-defaults.test.mjs",
-        "tests/llm.test.mjs",
         "tests/template.test.mjs"
       ],
       "verify": [
@@ -112,14 +111,20 @@
         "server/db.ts",
         "server/main.ts",
         "shared/types.ts",
+        "shared/narrator-response.ts",
         "tests/agent-framework.test.mjs",
+        "tests/adapter-structured-output-probe.test.mjs",
+        "tests/narrator-wire.mjs",
+        "tests/upgrade-baseline.test.mjs",
         "scripts/framework-verify.mjs",
         "package.json"
       ],
       "verify": [
         "npm.cmd run doctor (typecheck, format, 179 tests, client/server builds)",
         "npm.cmd run eval: isolated upgrade HTTP fixture plus deterministic Google protocol fixture; cache create/reuse/bypass counts, per-call cache-read/reasoning/finish-reason usage, bounded traces, duplicate request suppression, read-only choices, and failed-run rollback",
-        "tests/agent-framework.test.mjs: stable/dynamic partition privacy, cache identity isolation, expiry safety window, capacity/busy/negative caching, real @ai-sdk/google tool continuation with thought signatures, forced repair with exact check, cache failure modes, abort/observer rejection, and trace bounds"
+        "tests/agent-framework.test.mjs: stable/dynamic partition privacy, cache identity isolation, expiry safety window, capacity/busy/negative caching, real @ai-sdk/google tool continuation with thought signatures, forced repair with exact check, cache failure modes, abort/observer rejection, and trace bounds",
+        "npm.cmd run doctor: passed; 237/237 tests, client/server typecheck, Prettier, and client/server production builds",
+        "npm.cmd run eval: passed offline; 143 deterministic HTTP-fixture requests, temporary SQLite, zero blocked external fetches, framework verifier reports liveProvider=false and nine scenarios"
       ]
     },
     "persistence": {
@@ -151,6 +156,22 @@
       "verify": [
         "npm.cmd test",
         "browser: imported and pinned lore, created and started a game, then opened and traveled to Morroc; restore, choices, and item use remain unverified in browser"
+      ]
+    },
+    "story_seed": {
+      "status": "partial",
+      "artifacts": [
+        "shared/story-seed.ts",
+        "server/world-seed.ts",
+        "src/components/CreateWorld.tsx",
+        "src/world-drafts.ts",
+        "tests/story-seed.test.mjs",
+        "tests/ai-profiles.test.mjs"
+      ],
+      "verify": [
+        "npm.cmd run doctor: 256 tests passed with inherited AI environment overrides removed",
+        "Offline custom-provider fixture: seed generation, invalid output, profile resolution, immutable session snapshot and no game write before save",
+        "Browser with intercepted seed API: generated draft preview opened in the editor without saving"
       ]
     },
     "rpg_engine": {
@@ -222,7 +243,10 @@
         "npm.cmd run check",
         "npm.cmd test",
         "npm.cmd run doctor (historical: 130/130 tests; typecheck, format, and builds passed on 2026-10-13)",
-        "npm.cmd run doctor (203/203 tests; client/server typecheck, format, and builds passed on 2026-10-22)"
+        "npm.cmd run doctor (203/203 tests; client/server typecheck, format, and builds passed on 2026-10-22)",
+        "npm.cmd run doctor (historical: 237/237 tests; client/server typecheck, format, and client/server production builds passed)",
+        "node --test --test-concurrency=1 tests/server-db.test.mjs (32 passed on 2026-11-02; disposable SQLite)",
+        "npm.cmd run doctor (2026-11-02: failed during TypeScript checks in shared/validation.ts; test and build stages did not run)"
       ]
     },
     "repository_commands": {
@@ -247,12 +271,18 @@
     "package-lock.json",
     "scripts/dev-server.mjs",
     "server/agent.ts",
+    "server/agent/context.ts",
+    "server/agent/knowledge.ts",
+    "server/agent/harness.ts",
+    "server/agent/runtime.ts",
+    "server/agent/gemini-cache.ts",
     "server/db.ts",
     "server/main.ts",
     "server/turn.ts",
     "shared/browser-storage.ts",
     "shared/engine.ts",
     "shared/template.ts",
+    "shared/narrator-response.ts",
     "shared/types.ts",
     "shared/validation.ts",
     "src/App.tsx",
@@ -263,23 +293,22 @@
     "src/components/SettingsPanel.tsx",
     "src/db.ts",
     "src/engine.ts",
-    "src/llm.ts",
     "src/main.tsx",
     "src/styles.css",
     "src/template.ts",
-    "src/turn.ts",
     "src/types.ts",
     "tests/agent.test.mjs",
+    "tests/agent-framework.test.mjs",
+    "tests/adapter-structured-output-probe.test.mjs",
+    "tests/narrator-wire.mjs",
     "tests/api.test.mjs",
     "tests/editor-rules.test.mjs",
     "tests/engine.test.mjs",
-    "tests/llm.test.mjs",
     "tests/persistence.test.mjs",
     "tests/server-api.test.mjs",
     "tests/server-db.test.mjs",
     "tests/startup.test.mjs",
     "tests/template.test.mjs",
-    "tests/turn.test.mjs",
     "tsconfig.json",
     "tsconfig.server.json",
     "vite.config.js",
@@ -289,6 +318,8 @@
     "examples/lorebook-game.json",
     "examples/lorebook-prontera.json",
     "scripts/upgrade-baseline.mjs",
+    "scripts/upgrade-phase-zero.mjs",
+    "scripts/framework-verify.mjs",
     "scripts/upgrade-provider-smoke.mjs",
     "scripts/upgrade-verify.mjs",
     "shared/lore.ts",
@@ -321,11 +352,21 @@
     },
     {
       "capability": "live_ai_and_browser_acceptance",
-      "reason": "The latest Gemini opening failed with unknown usage. A verbose OpenRouter suggested travel response and retry hit output truncation, while concise travel passed. A/B/C and broader browser recovery acceptance remain pending.",
-      "next_step": "Diagnose the current Gemini failure, rerun its opening and movement, then complete A/B/C and browser restore acceptance."
+      "reason": "The 2026-10-29 disposable Gemini gemini-3.6-flash turn reached the legacy fallback after a structured provider-incompatible failure. Gemini returned a tool call, get_npc_details failed as tool-unavailable with its reason not retained, and the next runtime request was blocked locally at the authorized two-provider-request limit. No turn committed. Successful post-fix live provider and browser acceptance remain unverified.",
+      "next_step": "Investigate the unavailable tool with a reproducible local fixture, then obtain authorization for a new bounded Gemini turn that can complete the necessary tool continuation. Verify the committed state and trace; then complete OpenRouter acceptance, A/B/C and browser recovery checks."
     }
   ],
   "evidence_gaps": [
+    {
+      "capability": "story_seed",
+      "gap": "Seed generation and playable drafts were verified with a loopback custom-provider fixture and an intercepted browser response. Gemini and OpenRouter seed generation, real model adherence to mode guidance, and generator usage accounting are not verified.",
+      "next_step": "Record seed generation usage in the AI ledger and, with authorization, verify a real provider seed and a player action that deviates from its guidance."
+    },
+    {
+      "capability": "dynamic_quests",
+      "gap": "NPC lifecycle changes, addressed-turn dialogue events, flag-transition signals, and scoped quest-note retrieval have offline coverage. Lifecycle changes remain validated narrator proposals rather than a deterministic combat system. Signal production currently covers declared flag transitions only. Portable JSON saves are editable and replay does not authenticate their history; legacy-incomplete coverage remains supported. Live narrator proposals and model adherence are unverified.",
+      "next_step": "Verify live narrator behavior with authorization, and implement remaining phase 3 acceptance scenarios and any additional trusted event producers needed by gameplay."
+    },
     {
       "capability": "agent_framework",
       "gap": "Gemini explicit cache creation, TTL expiry, provider minimum-size rejection, and cache-write billing were exercised only against a deterministic offline Google protocol fixture. No live Gemini cachedContents request or paid generation was made, and natural-language quality was not measured.",
@@ -343,18 +384,18 @@
     },
     {
       "capability": "ai_connection",
-      "gap": "Latest Gemini opening failed RUN_FAILED after one provider attempt with unknown usage. OpenRouter google/gemini-3.8-flash opening and concise travel passed through backend/browser. A verbose suggested travel action and retry hit output truncation. Provider billing and A/B/C remain unverified.",
-      "next_step": "Record safe Gemini failure diagnostics, rerun the provider acceptance, and complete A/B/C."
+      "gap": "The 2026-10-29 post-fix Gemini live turn demonstrated a provider-accepted legacy fallback but not a committed turn: get_npc_details failed as tool-unavailable, and the next request was blocked locally at the authorized two-provider-request limit. The disposable session revision did not change. The tool failure reason and provider billing were not captured. OpenRouter post-cutover acceptance and A/B/C remain unverified.",
+      "next_step": "Investigate the tool failure offline; with authorization, run a bounded disposable Gemini turn allowing the necessary tool continuation and verify an atomic commit and persisted trace. Then verify OpenRouter and complete A/B/C."
     },
     {
       "capability": "persistence",
-      "gap": "Browser transfer/read-back passed on the canonical origin for an isolated fixture with 1 game, 1 session, and 1 message; the legacy IndexedDB remained intact. Broad multi-save migration and rollback acceptance remain open.",
-      "next_step": "Exercise a multi-session legacy profile and browser rollback before closing persistence acceptance."
+      "gap": "Browser transfer/read-back passed on the canonical origin for an isolated fixture with 1 game, 1 session, and 1 message; the legacy IndexedDB remained intact. Schema v10 compatibility was checked with disposable SQLite, including missing receipt-table recovery, preserving existing receipts through backup/restore, and v9 upgrade. Saved-session creation does not use receipts for retry idempotency. Broad multi-save migration and browser rollback acceptance remain open.",
+      "next_step": "Implement retry-safe saved-session creation if required, and exercise a multi-session legacy profile and browser rollback before closing persistence acceptance."
     },
     {
       "capability": "turn_flow",
-      "gap": "The isolated browser imported and pinned lore, created and started a mapped game, opened with OpenRouter, and committed concise travel to loc:morroc. The player world endpoint returned Morroc and local NPCs Piri, Nima, and Sava. One verbose suggested action and its retry failed at the output limit. Choices, item use, multi-tab, and A/B/C remain open; the six-screen responsive matrix passes at nine widths.",
-      "next_step": "Verify choices, item use, multi-tab, and A/B/C; retain the failed verbose-action result as a provider reliability gap."
+      "gap": "Historical/pre-cutover browser evidence only: the isolated browser imported and pinned lore, created and started a mapped game, opened with OpenRouter, and committed concise travel to loc:morroc. One verbose suggested action and its retry failed at the output limit. No post-cutover browser smoke was run; choices, item use, multi-tab, and A/B/C remain open. The six-screen responsive matrix passes at nine widths.",
+      "next_step": "Run post-cutover browser verification for choices, item use, and multi-tab when available; retain the historical verbose-action failure as a provider reliability gap."
     }
   ]
 }

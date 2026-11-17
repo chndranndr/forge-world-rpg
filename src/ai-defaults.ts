@@ -1,8 +1,14 @@
-import { DEFAULT_MODELS, type ProviderId } from "./llm";
+import type { ProviderId } from "../shared/types";
 import {
   DEFAULT_NARRATOR_SYSTEM_PROMPT,
   normalizeNarratorSystemPrompt,
 } from "../shared/narrator-prompt";
+
+export const DEFAULT_MODELS: Record<ProviderId, string> = {
+  gemini: "gemini-4-hydrogen",
+  openrouter: "openai/gpt-5-mini",
+  custom: "",
+};
 
 const AI_DEFAULTS_KEY = "fworld-ai-defaults";
 

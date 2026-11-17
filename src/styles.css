@@ -704,6 +704,69 @@ label.button:hover {
   color: var(--muted);
 }
 
+.seed-panel {
+  display: grid;
+  gap: 4px;
+  max-width: 720px;
+  margin: 0 0 28px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.seed-panel label {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.seed-panel :where(input, textarea, select) {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+.seed-panel textarea {
+  min-height: 92px;
+  resize: vertical;
+}
+
+.seed-panel .row {
+  margin-top: 14px;
+}
+
+.seed-preview {
+  display: grid;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.seed-preview h3,
+.seed-preview p {
+  margin: 0;
+}
+
+.seed-preview .world-details > div {
+  display: grid;
+  gap: 2px;
+}
+
+.seed-preview .world-details dd {
+  text-align: left;
+}
+
 .world-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1632,7 +1695,7 @@ label.button:hover {
 }
 
 .notes-sheet .notes-categories {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .notes-sheet-foot {
@@ -3127,7 +3190,7 @@ html[data-text-size="large"] .message .story-prose {
 }
 
 .notes-categories {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   margin-bottom: 14px;
 }

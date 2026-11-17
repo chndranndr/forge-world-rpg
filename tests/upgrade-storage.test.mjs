@@ -1416,7 +1416,7 @@ function createV2Database(path) {
   raw.close();
 }
 
-test("populated schema-2 data migrates to schema 5 and accepts custom ledger and bindings", (t) => {
+test("populated schema-2 data migrates to schema 12 and accepts custom ledger and bindings", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "fworld-v2-upgrade-"));
   const databasePath = join(directory, "legacy-v2.sqlite");
   createV2Database(databasePath);
@@ -1437,10 +1437,11 @@ test("populated schema-2 data migrates to schema 5 and accepts custom ledger and
     .all()
     .map((row) => row.name);
   raw.close();
-  assert.equal(version, 5);
+  assert.equal(version, 12);
   assert.ok(tableNames.includes("ai_credentials"));
   assert.ok(tableNames.includes("ai_profiles"));
   assert.ok(tableNames.includes("session_ai_bindings"));
+  assert.ok(tableNames.includes("quest_memory_notes"));
   assert.ok(telemetryColumns.includes("trace_json"));
 
   assert.equal(
@@ -1818,7 +1819,7 @@ test("missing trace columns are repaired without rewriting legacy telemetry", (t
     .map((row) => row.name);
   const version = inspect.prepare("PRAGMA user_version").get().user_version;
   inspect.close();
-  assert.equal(version, 5);
+  assert.equal(version, 12);
   assert.ok(columns.includes("trace_json"));
   assert.equal(reopened.getSession("trace-repair-session").name, undefined);
   assert.equal(reopened.getSession("trace-repair-session").pinned, false);
@@ -1905,7 +1906,7 @@ test("v3 backups restore profiles, bindings, and ledger fields and add the trace
     )
     .get(ledger.id);
   inspect.close();
-  assert.equal(version, 5);
+  assert.equal(version, 12);
   assert.ok(columns.includes("trace_json"));
   assert.deepEqual(
     { ...ledgerRow },
@@ -1950,14 +1951,20 @@ test("SQLite backups carry profile metadata but never credential tokens", async 
   assert.deepEqual(profileNames, ["Backup custom"]);
   assert.equal(bindingCount, 1);
 });
-test("v4 databases migrate to v5 with legacy session metadata defaults", (t) => {
-  const { db, databasePath, track } = withDb(t, "fworld-v4-v5-");
+test("v4 databases migrate to v12 with legacy session metadata defaults", (t) => {
+  const { db, databasePath, track } = withDb(t, "fworld-v4-v6-");
   start(db, definition("v4-session-metadata"), "v4-session");
   db.close();
   const raw = new DatabaseSync(databasePath);
   raw.exec(`
     PRAGMA foreign_keys = OFF;
     BEGIN IMMEDIATE;
+    DROP TABLE world_events;
+    DROP TABLE quest_replay_evidence;
+    DROP TABLE quest_memory_notes;
+    DROP TABLE quest_outbox;
+    DROP TABLE quest_events;
+    ALTER TABLE turns DROP COLUMN quest_commit_json;
     CREATE TABLE sessions_v4 (
       id TEXT PRIMARY KEY NOT NULL,
       game_id TEXT NOT NULL REFERENCES games(id) ON DELETE RESTRICT,
@@ -1993,7 +2000,7 @@ test("v4 databases migrate to v5 with legacy session metadata defaults", (t) => 
   assert.equal(session.name, undefined);
   assert.equal(session.pinned, false);
   const inspect = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(inspect.prepare("PRAGMA user_version").get().user_version, 5);
+  assert.equal(inspect.prepare("PRAGMA user_version").get().user_version, 12);
   assert.ok(
     inspect
       .prepare("PRAGMA table_info(sessions)")

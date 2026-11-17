@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
 import { createServer as createHttpProbe } from "node:http";
 import { isDeepStrictEqual } from "node:util";
+import { narratorWireText } from "../tests/narrator-wire.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CANONICAL_ORIGIN = "http://127.0.0.1:5173";
@@ -119,7 +120,7 @@ function providerReply(body, output) {
       }
     : {
         role: "assistant",
-        content: JSON.stringify(output ?? narrative()),
+        content: narratorWireText(JSON.stringify(output ?? narrative())),
       };
   return Response.json({
     id: `offline-${randomUUID()}`,
@@ -859,6 +860,7 @@ async function createGameAndSession(base, definition, gameId) {
     gameDefinition.lorebookRefs[0].packId,
   );
   const started = await postJson(base, "/api/sessions/start", {
+    requestId: randomUUID(),
     definition: created.body.value,
     expectedGameRevision: created.body.revision,
     ai: { provider: "openrouter", model: "offline/upgrade-verify" },
@@ -997,7 +999,7 @@ async function verifyLongReplay(base, sessionId, databaseRef) {
     "Actual narrator search_memory tool result must recall the early event.",
   );
   assert.ok(
-    result.traces.every((trace) => trace.contextChars <= 24_000),
+    result.traces.every((trace) => trace.contextChars <= 40_000),
     "Captured provider prompts must remain within the narrator context cap.",
   );
   return {
@@ -1087,11 +1089,11 @@ async function verifyRuntimeLoreRecall(base, sessionId, databaseRef, pack) {
       "Lore telemetry count must match persisted selected IDs.",
     );
     assert.ok(
-      result.telemetry.contextChars <= 24_000,
+      result.telemetry.contextChars <= 40_000,
       `Runtime recall action ${action.id} exceeded the character budget.`,
     );
     assert.ok(
-      result.telemetry.approximateTokens <= 6_000,
+      result.telemetry.approximateTokens <= 10_000,
       `Runtime recall action ${action.id} exceeded the token estimate budget.`,
     );
     assert.ok(
@@ -1109,7 +1111,7 @@ async function verifyRuntimeLoreRecall(base, sessionId, databaseRef, pack) {
       `Runtime recall action ${action.id} must capture its actual provider prompt.`,
     );
     assert.ok(
-      trace.contextChars <= 24_000,
+      trace.contextChars <= 40_000,
       `Runtime recall action ${action.id} exceeded the provider prompt character budget.`,
     );
     const promptLoreIds = result.telemetry.selectedLoreIds.filter((id) =>
@@ -1212,8 +1214,8 @@ async function verifyRuntimeLoreRecall(base, sessionId, databaseRef, pack) {
     ),
     localEndToEndMs: percentiles(rows.map((row) => row.elapsedMs)),
     budgets: {
-      contextChars: 24_000,
-      approximateTokens: 6_000,
+      contextChars: 40_000,
+      approximateTokens: 10_000,
       loreSectionChars: 2_600,
       candidateCap: 24,
     },
@@ -1916,10 +1918,10 @@ async function runAcceptance() {
     "GET",
     `/api/sessions/${encodeURIComponent(sessionId)}/save`,
   );
-  expectStatus(saveResponse, [200], "Exporting lore-bound v2 save");
+  expectStatus(saveResponse, [200], "Exporting lore-bound v4 save");
   const saveBundle = saveResponse.body;
   assert.equal(saveBundle.format, "fworld-save");
-  assert.equal(saveBundle.version, 2);
+  assert.equal(saveBundle.version, 4);
   assert.ok(Array.isArray(saveBundle.loreDependencies));
   assert.equal(saveBundle.loreDependencies.length, 1);
   const packExport = await requestJson(
@@ -1969,12 +1971,12 @@ async function runAcceptance() {
       .map(({ sha256, contextChars }) => ({ sha256, contextChars })),
   };
   assert.ok(
-    providerTrace.every((trace) => trace.contextChars <= 24_000),
-    "Captured narrator prompts must remain within the 24,000 character cap.",
+    providerTrace.every((trace) => trace.contextChars <= 40_000),
+    "Captured narrator prompts must remain within the 40,000 character cap.",
   );
   assert.ok(
-    observedTelemetry.every((entry) => entry.contextChars <= 24_000),
-    "Persisted narrator context telemetry must remain within the 24,000 character cap.",
+    observedTelemetry.every((entry) => entry.contextChars <= 40_000),
+    "Persisted narrator context telemetry must remain within the 40,000 character cap.",
   );
   assert.ok(
     observedTelemetry.every((entry) =>

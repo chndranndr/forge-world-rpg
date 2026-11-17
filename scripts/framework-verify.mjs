@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer as createViteServer } from "vite";
+import { narratorWireText } from "../tests/narrator-wire.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CANONICAL_ORIGIN = "http://127.0.0.1:5173";
 const GOOGLE_ORIGIN = "https://generativelanguage.googleapis.com";
 const FAKE_KEY = "offline-framework-verify-key";
-const MODEL = "gemini-2.5-flash";
+const MODEL = "gemini-4-hydrogen";
 const ENV_NAMES = [
   "FWORLD_GEMINI_API_KEY",
   "GEMINI_API_KEY",
@@ -42,7 +43,9 @@ function wait(ms) {
 }
 
 function narrative(text, { effects = [], choices = [] } = {}) {
-  return JSON.stringify({ narrative: text, effects, choices });
+  return narratorWireText(
+    JSON.stringify({ narrative: text, effects, choices }),
+  );
 }
 
 function googleText(
@@ -279,6 +282,7 @@ function definition() {
 
 async function createSession(game, expectedGameRevision) {
   const started = await requestJson("POST", "/api/sessions/start", {
+    requestId: randomUUID(),
     definition: game.value,
     ...(expectedGameRevision === undefined ? {} : { expectedGameRevision }),
     ai: { provider: "gemini", model: MODEL },
@@ -341,7 +345,7 @@ async function run() {
 
   const health = await requestJson("GET", "/api/health");
   expectStatus(health, [200], "Health");
-  assert.equal(health.body.schemaVersion, 5);
+  assert.equal(health.body.schemaVersion, 12);
 
   const gameDefinition = definition();
   const createdGame = await requestJson("POST", "/api/games", {
@@ -448,7 +452,9 @@ async function run() {
   generationPlan = [
     () =>
       new Response(
-        JSON.stringify(googleTool("search_memory", { query: "pier" })),
+        JSON.stringify(
+          googleTool("search_memory", { query: "pier", npcId: null }),
+        ),
         {
           status: 200,
           headers: { "content-type": "application/json" },

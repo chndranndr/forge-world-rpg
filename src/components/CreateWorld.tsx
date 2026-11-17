@@ -1,29 +1,77 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  generateWorldSeed,
   getSavedTemplate,
   listSavedTemplates,
   type SavedTemplateRecord,
 } from "../api";
 import { createUuid } from "../../shared/uuid";
-import type { GameDefinition } from "../types";
+import type { AiConfig, GameDefinition } from "../types";
 import exampleTemplate from "../../examples/game-template.json";
+import {
+  STORY_SEED_MODES,
+  type StorySeedMode,
+  type WorldSeedCandidate,
+  type WorldSeedRequest,
+  type WorldSeedResponse,
+} from "../../shared/story-seed";
 import {
   buildBlankDraft,
   buildBuiltinDraft,
   buildSavedTemplateDraft,
+  buildSeededDraft,
+  seededDraftProblems,
 } from "../world-drafts";
 
 interface CreateWorldProps {
   onBack: () => void;
   onSelectDraft: (draft: GameDefinition) => void;
+  defaultAi: AiConfig;
+  defaultProfileId?: string;
 }
 
 type DraftChoice =
-  { kind: "builtin" } | { kind: "blank" } | { kind: "saved"; id: string };
+  | { kind: "builtin" }
+  | { kind: "blank" }
+  | { kind: "saved"; id: string }
+  | { kind: "seed" };
+
+interface GeneratedSeed {
+  response: WorldSeedResponse;
+  premise: string;
+  guidance: string;
+  mode: StorySeedMode;
+}
+
+const MODE_LABELS: Record<StorySeedMode, string> = {
+  emergent: "Emergent — bebas mengalir",
+  guided: "Guided — penunjuk arah",
+  directed: "Directed — arc terarah",
+};
+
+const MODE_HINTS: Record<StorySeedMode, string> = {
+  emergent:
+    "Tanpa tujuan atau tonggak terencana. Narator mengikuti inisiatifmu, bukan skrip.",
+  guided:
+    "Tujuan dan tonggak menjadi penunjuk arah yang boleh diabaikan atau diubah, bukan kewajiban.",
+  directed:
+    "Arc cerita diarahkan lewat konsekuensi dan tekanan tokoh, tanpa memaksa aksi pemain.",
+};
+
+function characterSummary(candidate: WorldSeedCandidate): string {
+  if (candidate.characters.length === 0) return "Belum ada tokoh.";
+  return candidate.characters
+    .map((character) =>
+      character.role ? `${character.name} — ${character.role}` : character.name,
+    )
+    .join(" · ");
+}
 
 export default function CreateWorld({
   onBack,
   onSelectDraft,
+  defaultAi,
+  defaultProfileId,
 }: CreateWorldProps) {
   const [selected, setSelected] = useState<DraftChoice>({ kind: "builtin" });
   const [savedTemplates, setSavedTemplates] = useState<
@@ -33,8 +81,15 @@ export default function CreateWorld({
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [useError, setUseError] = useState<string | null>(null);
   const [usingChoice, setUsingChoice] = useState(false);
+  const [premise, setPremise] = useState("");
+  const [guidance, setGuidance] = useState("");
+  const [mode, setMode] = useState<StorySeedMode>("guided");
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const [generated, setGenerated] = useState<GeneratedSeed | null>(null);
   const listRequestId = useRef(0);
   const useRequestId = useRef(0);
+  const seedRequestId = useRef(0);
 
   const loadTemplates = useCallback(async () => {
     const requestId = ++listRequestId.current;
@@ -61,6 +116,7 @@ export default function CreateWorld({
     return () => {
       listRequestId.current += 1;
       useRequestId.current += 1;
+      seedRequestId.current += 1;
     };
   }, [loadTemplates]);
 
@@ -70,17 +126,78 @@ export default function CreateWorld({
   }
   function handleBack() {
     useRequestId.current += 1;
+    seedRequestId.current += 1;
     onBack();
   }
 
+  const trimmedPremise = premise.trim();
+  const trimmedGuidance = guidance.trim();
+  const generatedStale =
+    generated !== null &&
+    (generated.premise !== trimmedPremise ||
+      generated.guidance !== trimmedGuidance ||
+      generated.mode !== mode);
+  const seedReady =
+    selected.kind !== "seed" || (generated !== null && !generatedStale);
+
+  async function generate() {
+    if (!trimmedPremise || generating) return;
+    const requestId = ++seedRequestId.current;
+    setGenerating(true);
+    setGenerateError(null);
+    setSelected({ kind: "seed" });
+    setUseError(null);
+    const request: WorldSeedRequest = {
+      premise: trimmedPremise,
+      mode,
+      ...(trimmedGuidance ? { guidance: trimmedGuidance } : {}),
+      ...(defaultProfileId === undefined
+        ? { provider: defaultAi.provider, model: defaultAi.model }
+        : { profileId: defaultProfileId }),
+    };
+    try {
+      const response = await generateWorldSeed(request);
+      if (requestId !== seedRequestId.current) return;
+      const problems = seededDraftProblems(response.candidate, response.seed);
+      if (problems.length > 0) {
+        setGenerateError(
+          `Draft dari premis tidak bisa dimainkan: ${problems.join(" ")}`,
+        );
+        return;
+      }
+      setGenerated({
+        response,
+        premise: trimmedPremise,
+        guidance: trimmedGuidance,
+        mode,
+      });
+    } catch (error) {
+      if (requestId !== seedRequestId.current) return;
+      setGenerateError(
+        error instanceof Error
+          ? error.message
+          : "Draft dari premis tidak dapat dibuat.",
+      );
+    } finally {
+      if (requestId === seedRequestId.current) setGenerating(false);
+    }
+  }
+
   async function useSelectedChoice() {
-    if (usingChoice) return;
+    if (usingChoice || !seedReady) return;
     const requestId = ++useRequestId.current;
     setUsingChoice(true);
     setUseError(null);
     try {
       let draft: GameDefinition;
-      if (selected.kind === "blank") {
+      if (selected.kind === "seed") {
+        if (!generated) return;
+        draft = buildSeededDraft(
+          generated.response.candidate,
+          generated.response.seed,
+          { id: createUuid(), updatedAt: new Date().toISOString() },
+        );
+      } else if (selected.kind === "blank") {
         draft = buildBlankDraft({
           id: createUuid(),
           updatedAt: new Date().toISOString(),
@@ -116,6 +233,8 @@ export default function CreateWorld({
   const exampleMeta = `${example.npcs.length} tokoh · ${
     "worldMap" in example ? "peta dunia tersedia" : "tanpa peta khusus"
   }`;
+  const candidate = generated?.response.candidate;
+  const generatedSeed = generated?.response.seed;
 
   return (
     <section aria-label="Buat dunia">
@@ -129,7 +248,159 @@ export default function CreateWorld({
 
       <div className="section-head">
         <div>
-          <span className="eyebrow">Pilih titik awal</span>
+          <span className="eyebrow">Dari premis</span>
+          <h2>Satu premis, satu draft yang siap dimainkan.</h2>
+          <p className="hint">
+            Server menyusun judul, latar, aturan dunia, ketegangan, pembuka,
+            pemain, dan tokoh memakai profil AI yang aktif. Hasilnya tetap draft
+            di memori sampai kamu memilih Simpan di editor.
+          </p>
+        </div>
+      </div>
+
+      <section className="seed-panel" aria-label="Buat draft dari premis">
+        <label>
+          Premis
+          <textarea
+            value={premise}
+            maxLength={1200}
+            placeholder="Contoh: Seorang kurir surat di kota pelabuhan menemukan paket yang tidak pernah sampai."
+            onChange={(event) => setPremise(event.target.value)}
+          />
+        </label>
+        <label>
+          Arahan tambahan (opsional)
+          <textarea
+            value={guidance}
+            maxLength={600}
+            placeholder="Contoh: Nada melankolis, konflik politik antar guild, tanpa sihir."
+            onChange={(event) => setGuidance(event.target.value)}
+          />
+        </label>
+        <label>
+          Mode arah cerita
+          <select
+            value={mode}
+            onChange={(event) => setMode(event.target.value as StorySeedMode)}
+          >
+            {STORY_SEED_MODES.map((value) => (
+              <option key={value} value={value}>
+                {MODE_LABELS[value]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="hint">{MODE_HINTS[mode]}</p>
+
+        <div className="row">
+          <button
+            type="button"
+            className="primary"
+            onClick={() => void generate()}
+            disabled={!trimmedPremise || generating}
+          >
+            {generating
+              ? "Menyusun draft…"
+              : generated
+                ? "Buat ulang draft"
+                : "Buat draft dari premis"}
+          </button>
+        </div>
+
+        {generateError && (
+          <p className="error" role="alert">
+            {generateError}
+          </p>
+        )}
+
+        {generated && candidate && generatedSeed && (
+          <div className="seed-preview" aria-live="polite">
+            <span className="eyebrow">Pratinjau</span>
+            <h3>{candidate.title}</h3>
+            {candidate.description && <p>{candidate.description}</p>}
+            <dl className="world-details">
+              <div>
+                <dt>Pemain</dt>
+                <dd>
+                  {candidate.player.name}
+                  {candidate.player.role ? ` — ${candidate.player.role}` : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>Latar</dt>
+                <dd>{candidate.setting}</dd>
+              </div>
+              <div>
+                <dt>Aturan dunia</dt>
+                <dd>{candidate.worldRules}</dd>
+              </div>
+              <div>
+                <dt>Pembuka</dt>
+                <dd>{candidate.openingHook}</dd>
+              </div>
+              <div>
+                <dt>Tokoh</dt>
+                <dd>{characterSummary(candidate)}</dd>
+              </div>
+              <div>
+                <dt>Mode</dt>
+                <dd>
+                  {`${MODE_LABELS[generated.mode]} · ${generatedSeed.goals.length} tujuan · ${generatedSeed.milestones.length} tonggak · ${generatedSeed.tensions?.length ?? 0} ketegangan`}
+                </dd>
+              </div>
+            </dl>
+            {generatedSeed.tensions && generatedSeed.tensions.length > 0 && (
+              <>
+                <p className="hint">
+                  Ketegangan yang sudah ada di dunia ini; ia bisa memanas bila
+                  kamu memicunya, tapi bukan misi wajib.
+                </p>
+                <ul>
+                  {generatedSeed.tensions.map((tension, index) => (
+                    <li key={`tension-${index}`}>{tension}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {generatedSeed.goals.length === 0 ? (
+              <p className="hint">
+                {generated.mode === "emergent"
+                  ? "Mode Emergent tidak memakai tujuan atau tonggak terencana."
+                  : "Draft ini tidak menyertakan tujuan atau tonggak; narator mengikuti arahanmu."}
+              </p>
+            ) : (
+              <>
+                <p className="hint">
+                  Tujuan dan tonggak hanya mengarahkan narator; kamu tetap bebas
+                  memilih aksi lain.
+                </p>
+                <ul>
+                  {generatedSeed.goals.map((goal, index) => (
+                    <li key={`goal-${index}`}>{goal}</li>
+                  ))}
+                  {generatedSeed.milestones.map((milestone, index) => (
+                    <li key={`milestone-${index}`}>{milestone}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {generatedStale && (
+              <p className="hint" role="status">
+                Premis, arahan, atau mode sudah berubah. Buat ulang draft agar
+                pratinjau ini sesuai.
+              </p>
+            )}
+            <p className="hint">
+              Pratinjau ini belum disimpan dan tidak mengubah dunia atau sesi
+              mana pun.
+            </p>
+          </div>
+        )}
+      </section>
+
+      <div className="section-head">
+        <div>
+          <span className="eyebrow">Atau pilih titik awal lain</span>
           <h2>Mulai dari dunia yang siap disunting.</h2>
           <p className="hint">
             Pilihan menjadi draft di editor. Belum ada data yang disimpan.
@@ -242,9 +513,13 @@ export default function CreateWorld({
           type="button"
           className="primary"
           onClick={() => void useSelectedChoice()}
-          disabled={usingChoice}
+          disabled={usingChoice || !seedReady}
         >
-          {usingChoice ? "Menyiapkan draft…" : "Gunakan pilihan & buka editor"}
+          {usingChoice
+            ? "Menyiapkan draft…"
+            : selected.kind === "seed"
+              ? "Buka editor dengan draft dari premis"
+              : "Gunakan pilihan & buka editor"}
         </button>
         <button type="button" className="quiet" onClick={handleBack}>
           Batal

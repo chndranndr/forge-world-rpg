@@ -2,6 +2,8 @@ import {
   EXPORT_FORMAT,
   EXPORT_VERSION,
   EXPORT_VERSION_WITH_LORE,
+  EXPORT_VERSION_WITH_QUEST,
+  EXPORT_VERSION_WITH_WORLD_EVENTS,
   PLAYER_ID,
   type CheckRecord,
   type ExportBundle,
@@ -10,10 +12,41 @@ import {
   type ItemEffect,
   type LoreDependency,
   type Message,
+  type PortableQuestSave,
+  type PortableQuestReplayEvidence,
+  type QuestMemoryNote,
+  type QuestMemoryTransition,
+  type QuestReplayEvidence,
+  type QuestReplayEvidenceV1,
+  type QuestReplayEvidenceV2,
   type SessionState,
 } from "./types.js";
+import {
+  createQuestReferenceIndex,
+  createQuestRuntimeContext,
+  createQuestSessionState,
+  parseQuestCatalog,
+  parseQuestPortableRecords,
+  parseQuestSessionState,
+  reduceQuestSession,
+  type QuestEventRecord,
+  type QuestVerifiedEvent,
+  type QuestReferenceIndex,
+  type QuestSessionState,
+} from "./quest-domain.js";
+import {
+  hasUnanchoredFactWitness,
+  replayQuestRun,
+} from "./quest-run-replay.js";
+import { buildInitialState } from "./engine.js";
 import { sceneParticipants, validateWorldMap } from "./world.js";
 import { normalizeNarratorSystemPrompt } from "./narrator-prompt.js";
+import { parseStorySeed } from "./story-seed.js";
+import {
+  parsePortableWorldEvents,
+  type PortableWorldEvents,
+  type CommittedWorldEvent,
+} from "./world-events.js";
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -229,6 +262,15 @@ export function validateDefinition(game: GameDefinition): string[] {
     ] as const) {
       if (value !== undefined && !hasAllowedValue(value, allowed)) {
         errors.push(`scenario.${field} tidak dikenal.`);
+      }
+    }
+    if (game.scenario.seed !== undefined) {
+      try {
+        parseStorySeed(game.scenario.seed);
+      } catch (error) {
+        errors.push(
+          error instanceof Error ? error.message : "scenario.seed tidak valid.",
+        );
       }
     }
   } else {
@@ -746,6 +788,15 @@ export function validateDefinition(game: GameDefinition): string[] {
       ),
     );
   });
+  if (game.questCatalog !== undefined) {
+    try {
+      parseQuestCatalog(game.questCatalog, createQuestReferenceIndex(game));
+    } catch (error) {
+      errors.push(
+        error instanceof Error ? error.message : "questCatalog tidak valid.",
+      );
+    }
+  }
   return errors;
 }
 
@@ -820,6 +871,7 @@ const GAME_FIELDS = [
   "startingLocationId",
   "lorebookRefs",
   "updatedAt",
+  "questCatalog",
 ] as const;
 
 const SCENARIO_FIELDS = [
@@ -835,6 +887,7 @@ const SCENARIO_FIELDS = [
   "turnLength",
   "pointOfView",
   "contentLimits",
+  "seed",
 ] as const;
 
 const ATTRIBUTE_FIELDS = [
@@ -1011,7 +1064,13 @@ export function pickGameDefinition(raw: unknown): GameDefinition {
     );
   }
   if (isObject(raw.scenario)) {
-    game.scenario = pickFields(raw.scenario, SCENARIO_FIELDS);
+    const scenario = pickFields(raw.scenario, SCENARIO_FIELDS);
+    if (raw.scenario.seed !== undefined) {
+      scenario.seed = parseStorySeed(raw.scenario.seed);
+    } else {
+      delete scenario.seed;
+    }
+    game.scenario = scenario;
   }
   if (Array.isArray(raw.attributes)) {
     game.attributes = raw.attributes
@@ -1068,6 +1127,12 @@ export function pickGameDefinition(raw: unknown): GameDefinition {
       .filter(isObject)
       .map((entry) => pickFields(entry, INVENTORY_ENTRY_FIELDS));
   }
+  if (raw.questCatalog !== undefined) {
+    game.questCatalog = parseQuestCatalog(
+      raw.questCatalog,
+      createQuestReferenceIndex(game as unknown as GameDefinition),
+    );
+  }
   return structuredClone(game) as unknown as GameDefinition;
 }
 
@@ -1090,6 +1155,9 @@ function pickSessionState(raw: unknown): SessionState {
   }
   if (state.world.npcPresence !== undefined) {
     world.npcPresence = structuredClone(state.world.npcPresence);
+  }
+  if (state.world.npcLifecycle !== undefined) {
+    world.npcLifecycle = structuredClone(state.world.npcLifecycle);
   }
   return {
     attributes: pickNumberRecord(state.attributes),
@@ -1143,6 +1211,76 @@ function canonicalJson(value: unknown): string {
     return `{${keys.join(",")}}`;
   }
   return JSON.stringify(value);
+}
+export function initialStateAnchorsQuestReplay(
+  evidence: QuestReplayEvidence,
+): boolean {
+  return (
+    evidence.version === 2 &&
+    evidence.revision === 2 &&
+    evidence.preActionState !== undefined &&
+    canonicalJson(evidence.preActionState) ===
+      canonicalJson(buildInitialState(evidence.definitionSnapshot))
+  );
+}
+
+export function openingAnchorsQuestReplay(
+  evidence: QuestReplayEvidence | undefined,
+  events: readonly CommittedWorldEvent[],
+): boolean {
+  const opening = events[0];
+  return (
+    evidence?.version === 2 &&
+    evidence.revision === 3 &&
+    evidence.preActionState !== undefined &&
+    opening?.sequence === 1 &&
+    opening.revision === 2 &&
+    opening.payload.type === "opening" &&
+    opening.evidence.questEventIds.length === 0 &&
+    canonicalJson(evidence.preActionState) ===
+      canonicalJson(buildInitialState(evidence.definitionSnapshot))
+  );
+}
+
+function historicalDefinitionMatches(
+  historical: GameDefinition,
+  current: GameDefinition,
+): boolean {
+  const {
+    npcs: historicalNpcs,
+    items: historicalItems,
+    ...historicalCommon
+  } = historical;
+  const { npcs: currentNpcs, items: currentItems, ...currentCommon } = current;
+  return (
+    canonicalJson(historicalCommon) === canonicalJson(currentCommon) &&
+    historicalNpcs.length <= currentNpcs.length &&
+    historicalNpcs.every(
+      (npc, index) => canonicalJson(npc) === canonicalJson(currentNpcs[index]),
+    ) &&
+    historicalItems.length <= currentItems.length &&
+    historicalItems.every(
+      (item, index) =>
+        canonicalJson(item) === canonicalJson(currentItems[index]),
+    )
+  );
+}
+
+function definitionsAreAppendOnly(
+  earlier: GameDefinition,
+  later: GameDefinition,
+): boolean {
+  return (
+    earlier.npcs.length <= later.npcs.length &&
+    earlier.npcs.every(
+      (npc, index) => canonicalJson(npc) === canonicalJson(later.npcs[index]),
+    ) &&
+    earlier.items.length <= later.items.length &&
+    earlier.items.every(
+      (item, index) =>
+        canonicalJson(item) === canonicalJson(later.items[index]),
+    )
+  );
 }
 
 function collectSessionProblems(
@@ -1350,6 +1488,15 @@ function collectSessionProblems(
         problems.push("state.world.activeCharacters merujuk id tidak dikenal.");
       }
       if (
+        state.world.activeCharacters.some(
+          (id) => state.world.npcLifecycle?.[id] === "dead",
+        )
+      ) {
+        problems.push(
+          "state.world.activeCharacters must not include dead NPCs.",
+        );
+      }
+      if (
         new Set(state.world.activeCharacters).size !==
         state.world.activeCharacters.length
       ) {
@@ -1383,11 +1530,16 @@ function collectSessionProblems(
             ? (state.world
                 .npcPresence as GameSession["state"]["world"]["npcPresence"])
             : undefined;
+          const lifecycle = isObject(state.world.npcLifecycle)
+            ? (state.world
+                .npcLifecycle as GameSession["state"]["world"]["npcLifecycle"])
+            : undefined;
           const expectedParticipants = sceneParticipants(
             worldMap,
             locationId,
             presence,
             game.npcs.map((npc) => npc.id),
+            lifecycle,
           );
           if (
             state.world.activeCharacters.length > 7 ||
@@ -1443,6 +1595,26 @@ function collectSessionProblems(
         }
       }
     }
+    if (state.world.npcLifecycle !== undefined) {
+      if (!isObject(state.world.npcLifecycle)) {
+        problems.push("state.world.npcLifecycle must be an object.");
+      } else {
+        for (const [npcId, lifecycle] of Object.entries(
+          state.world.npcLifecycle,
+        )) {
+          if (!knownIds.has(npcId) || npcId === PLAYER_ID) {
+            problems.push(
+              `state.world.npcLifecycle references unknown NPC "${npcId}".`,
+            );
+          }
+          if (lifecycle !== "alive" && lifecycle !== "dead") {
+            problems.push(
+              `state.world.npcLifecycle[${npcId}] must be alive or dead.`,
+            );
+          }
+        }
+      }
+    }
     if (state.world.npcPresence !== undefined) {
       if (!isObject(state.world.npcPresence)) {
         problems.push("state.world.npcPresence must be an object.");
@@ -1453,6 +1625,15 @@ function collectSessionProblems(
           if (!knownIds.has(npcId) || npcId === PLAYER_ID) {
             problems.push(
               `state.world.npcPresence references unknown NPC "${npcId}".`,
+            );
+          }
+          if (
+            state.world.npcLifecycle?.[npcId] === "dead" &&
+            (presence === "present" ||
+              (isObject(presence) && presence.present !== false))
+          ) {
+            problems.push(
+              `state.world.npcPresence[${npcId}] cannot mark a dead NPC present.`,
             );
           }
           if (presence === "present" || presence === "absent") continue;
@@ -1564,6 +1745,1853 @@ function collectSessionProblems(
   return problems;
 }
 
+function invalidQuestSave(message: string): never {
+  throw new ImportError([`Quest save: ${message}`]);
+}
+
+function parseQuestEvaluationState(
+  raw: unknown,
+  definition: GameDefinition,
+  session: GameSession,
+): SessionState {
+  const fields = [
+    "attributes",
+    "resources",
+    "inventory",
+    "relationships",
+    "facts",
+    "world",
+  ] as const;
+  if (
+    !isObject(raw) ||
+    Object.keys(raw).some((key) => !fields.some((field) => field === key)) ||
+    fields.some((key) => !(key in raw))
+  ) {
+    invalidQuestSave(
+      "replay evaluationState has unsupported or missing fields.",
+    );
+  }
+  const validated = validateSessionSnapshot({
+    game: definition,
+    session: {
+      ...session,
+      definitionSnapshot: definition,
+      state: raw,
+      nextSequence: 0,
+      worldMap: definition.worldMap,
+      lorebookRefs: definition.lorebookRefs,
+    },
+    messages: [],
+  });
+  return validated.session.state;
+}
+function memoryTransitionText(
+  questId: string,
+  transition: QuestMemoryTransition,
+): string {
+  switch (transition.kind) {
+    case "offered":
+      return `Quest ${questId} was offered.`;
+    case "accepted":
+      return `Quest ${questId} was accepted.`;
+    case "objective_completed":
+      return `Quest ${questId}: objective ${transition.objectiveId} in stage ${transition.stageId} was completed.`;
+    case "stage_completed":
+      return `Quest ${questId}: stage ${transition.stageId} was completed.`;
+    case "completed":
+      return `Quest ${questId} was completed.`;
+    case "failed":
+      return `Quest ${questId} failed.`;
+    case "abandoned":
+      return `Quest ${questId} was abandoned.`;
+  }
+}
+
+function memoryNoteId(
+  eventId: string,
+  questId: string,
+  transition: QuestMemoryTransition,
+): string {
+  return JSON.stringify([
+    eventId,
+    questId,
+    transition.kind,
+    "stageId" in transition ? transition.stageId : null,
+    "objectiveId" in transition ? transition.objectiveId : null,
+  ]);
+}
+
+export function deriveQuestMemoryNotes(input: {
+  before: QuestSessionState;
+  after: QuestSessionState;
+  event: QuestEventRecord;
+  runId: string;
+  revision: number;
+  actor: string;
+  visibility: "public" | "private";
+  knownBy: string[];
+  occurredAt: string;
+}): QuestMemoryNote[] {
+  const transitions: Array<{
+    questId: string;
+    transition: QuestMemoryTransition;
+  }> = [];
+  const event = input.event;
+  if (
+    event.type === "proposal" &&
+    !input.before.definitions.some(
+      (definition) => definition.id === event.definition.id,
+    ) &&
+    input.after.definitions.some(
+      (definition) => definition.id === event.definition.id,
+    )
+  ) {
+    transitions.push({
+      questId: event.definition.id,
+      transition: { kind: "offered" },
+    });
+  }
+  for (const progress of input.after.progress) {
+    const previous = input.before.progress.find(
+      (entry) => entry.questId === progress.questId,
+    );
+    if (
+      progress.acceptedEventId === input.event.eventId &&
+      previous?.acceptedEventId !== input.event.eventId
+    ) {
+      transitions.push({
+        questId: progress.questId,
+        transition: { kind: "accepted" },
+      });
+    }
+    for (const stage of progress.stages) {
+      const previousStage = previous?.stages.find(
+        (entry) => entry.stageId === stage.stageId,
+      );
+      for (const objective of stage.objectives) {
+        const previousObjective = previousStage?.objectives.find(
+          (entry) => entry.objectiveId === objective.objectiveId,
+        );
+        if (
+          objective.completedAtSequence === input.event.sequence &&
+          previousObjective?.completedAtSequence !== input.event.sequence
+        ) {
+          transitions.push({
+            questId: progress.questId,
+            transition: {
+              kind: "objective_completed",
+              stageId: stage.stageId,
+              objectiveId: objective.objectiveId,
+            },
+          });
+        }
+      }
+      if (
+        stage.completedAtSequence === input.event.sequence &&
+        previousStage?.completedAtSequence !== input.event.sequence
+      ) {
+        transitions.push({
+          questId: progress.questId,
+          transition: { kind: "stage_completed", stageId: stage.stageId },
+        });
+      }
+    }
+    for (const transition of [
+      ["completed", progress.completedEventId, previous?.completedEventId],
+      ["failed", progress.failedEventId, previous?.failedEventId],
+      ["abandoned", progress.abandonedEventId, previous?.abandonedEventId],
+    ] as const) {
+      const [kind, eventId, previousEventId] = transition;
+      if (eventId === input.event.eventId && previousEventId !== eventId) {
+        transitions.push({
+          questId: progress.questId,
+          transition: { kind },
+        });
+      }
+    }
+  }
+  const knownBy = [...input.knownBy].sort();
+  return transitions
+    .map(({ questId, transition }): QuestMemoryNote => ({
+      id: memoryNoteId(input.event.eventId, questId, transition),
+      eventId: input.event.eventId,
+      runId: input.runId,
+      revision: input.revision,
+      actor: input.actor,
+      sequence: input.event.sequence,
+      visibility: input.visibility,
+      knownBy,
+      occurredAt: input.occurredAt,
+      questId,
+      transition,
+      content: memoryTransitionText(questId, transition),
+    }))
+    .sort((left, right) => left.id.localeCompare(right.id));
+}
+
+function parseQuestMemoryTransition(raw: unknown): QuestMemoryTransition {
+  if (!isObject(raw) || typeof raw.kind !== "string") {
+    throw new TypeError("Quest memory transition is invalid.");
+  }
+  const keys = Object.keys(raw);
+  switch (raw.kind) {
+    case "offered":
+    case "accepted":
+    case "completed":
+    case "failed":
+    case "abandoned":
+      if (keys.some((key) => key !== "kind")) {
+        throw new TypeError("Quest memory transition has unsupported fields.");
+      }
+      return { kind: raw.kind };
+    case "stage_completed":
+      if (
+        keys.some((key) => key !== "kind" && key !== "stageId") ||
+        typeof raw.stageId !== "string" ||
+        !raw.stageId.trim()
+      ) {
+        throw new TypeError("Quest memory stage transition is invalid.");
+      }
+      return { kind: "stage_completed", stageId: raw.stageId };
+    case "objective_completed":
+      if (
+        keys.some(
+          (key) => key !== "kind" && key !== "stageId" && key !== "objectiveId",
+        ) ||
+        typeof raw.stageId !== "string" ||
+        !raw.stageId.trim() ||
+        typeof raw.objectiveId !== "string" ||
+        !raw.objectiveId.trim()
+      ) {
+        throw new TypeError("Quest memory objective transition is invalid.");
+      }
+      return {
+        kind: "objective_completed",
+        stageId: raw.stageId,
+        objectiveId: raw.objectiveId,
+      };
+    default:
+      throw new TypeError("Quest memory transition kind is invalid.");
+  }
+}
+
+export function parseQuestMemoryNote(
+  raw: unknown,
+  references: QuestReferenceIndex,
+): QuestMemoryNote {
+  const fields = [
+    "id",
+    "eventId",
+    "runId",
+    "revision",
+    "actor",
+    "sequence",
+    "visibility",
+    "knownBy",
+    "occurredAt",
+    "questId",
+    "transition",
+    "content",
+  ];
+  if (
+    !isObject(raw) ||
+    Object.keys(raw).some((key) => !fields.includes(key)) ||
+    fields.some((key) => !(key in raw))
+  ) {
+    throw new TypeError("Quest memory note has unsupported or missing fields.");
+  }
+  const identifier = (
+    value: unknown,
+    label: string,
+    maxLength = 256,
+  ): string => {
+    if (
+      typeof value !== "string" ||
+      !value.trim() ||
+      value !== value.trim() ||
+      value.length > maxLength ||
+      value.includes("\0")
+    ) {
+      throw new TypeError(`${label} is invalid.`);
+    }
+    return value;
+  };
+  const eventId = identifier(raw.eventId, "Quest memory eventId");
+  const runId = identifier(raw.runId, "Quest memory runId");
+  const actor = identifier(raw.actor, "Quest memory actor");
+  const questId = identifier(raw.questId, "Quest memory questId");
+  if (!references.questIds.includes(questId)) {
+    throw new TypeError("Quest memory note references a non-canonical quest.");
+  }
+  if (
+    typeof raw.revision !== "number" ||
+    !Number.isSafeInteger(raw.revision) ||
+    raw.revision < 0 ||
+    typeof raw.sequence !== "number" ||
+    !Number.isSafeInteger(raw.sequence) ||
+    raw.sequence < 1
+  ) {
+    throw new TypeError("Quest memory revision or sequence is invalid.");
+  }
+  if (raw.visibility !== "public" && raw.visibility !== "private") {
+    throw new TypeError("Quest memory visibility is invalid.");
+  }
+  if (!Array.isArray(raw.knownBy) || raw.knownBy.length > 10_000) {
+    throw new TypeError("Quest memory knownBy is invalid.");
+  }
+  const knownBy = raw.knownBy.map((entry) =>
+    identifier(entry, "Quest memory knownBy entry"),
+  );
+  if (new Set(knownBy).size !== knownBy.length) {
+    throw new TypeError("Quest memory knownBy contains duplicates.");
+  }
+  knownBy.sort();
+  if (
+    typeof raw.occurredAt !== "string" ||
+    raw.occurredAt.length > 40 ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      raw.occurredAt,
+    ) ||
+    !Number.isFinite(Date.parse(raw.occurredAt))
+  ) {
+    throw new TypeError("Quest memory occurredAt is invalid.");
+  }
+  const transition = parseQuestMemoryTransition(raw.transition);
+  const id = memoryNoteId(eventId, questId, transition);
+  const content = memoryTransitionText(questId, transition);
+  if (raw.id !== id || raw.content !== content) {
+    throw new TypeError("Quest memory note is not a canonical transition.");
+  }
+  return {
+    id,
+    eventId,
+    runId,
+    revision: raw.revision,
+    actor,
+    sequence: raw.sequence,
+    visibility: raw.visibility,
+    knownBy,
+    occurredAt: raw.occurredAt,
+    questId,
+    transition,
+    content,
+  };
+}
+
+export function parseQuestMemoryNotes(
+  raw: unknown,
+  references: QuestReferenceIndex,
+): QuestMemoryNote[] {
+  if (!Array.isArray(raw) || raw.length > 100_000) {
+    throw new TypeError("Quest memory notes must be an array.");
+  }
+  const ids = new Set<string>();
+  const notes = raw.map((entry) => {
+    const note = parseQuestMemoryNote(entry, references);
+    if (ids.has(note.id)) {
+      throw new TypeError("Quest memory note IDs must be unique.");
+    }
+    ids.add(note.id);
+    return note;
+  });
+  return notes.sort(
+    (left, right) =>
+      left.sequence - right.sequence || left.id.localeCompare(right.id),
+  );
+}
+
+function validateQuestProgressReferences(
+  snapshot: PortableQuestSave["snapshot"],
+  records: PortableQuestSave["records"],
+): void {
+  const eventsById = new Map(
+    records.events.map((entry) => [
+      entry.eventRecord.eventId,
+      entry.eventRecord,
+    ]),
+  );
+  const eventsBySequence = new Map(
+    records.events.map((entry) => [
+      entry.eventRecord.sequence,
+      entry.eventRecord,
+    ]),
+  );
+  const requireEvent = (
+    eventId: string | undefined,
+    sequence: number | undefined,
+    label: string,
+    accepts?: (event: QuestEventRecord) => boolean,
+  ): QuestEventRecord | undefined => {
+    if (eventId === undefined && sequence === undefined) return undefined;
+    if (sequence === undefined)
+      invalidQuestSave(`${label} has an event ID without a sequence.`);
+    const event = eventsBySequence.get(sequence);
+    if (
+      !event ||
+      (eventId !== undefined && event.eventId !== eventId) ||
+      (accepts !== undefined && !accepts(event))
+    ) {
+      invalidQuestSave(`${label} does not reference a matching quest event.`);
+    }
+    return event;
+  };
+
+  const definitions = new Map(
+    snapshot.definitions.map((entry) => [entry.id, entry]),
+  );
+  for (const definition of snapshot.definitions) {
+    if (definition.provenance.kind !== "proposal") continue;
+    const event = eventsById.get(definition.provenance.sourceEventId);
+    if (
+      !event ||
+      event.type !== "proposal" ||
+      event.sequence !== definition.provenance.sequence ||
+      canonicalJson(event.definition) !== canonicalJson(definition)
+    ) {
+      invalidQuestSave(
+        `proposal "${definition.id}" does not match its source event.`,
+      );
+    }
+  }
+
+  for (const progress of snapshot.progress) {
+    const accepted = requireEvent(
+      progress.acceptedEventId,
+      progress.acceptedAtSequence,
+      `quest "${progress.questId}" acceptance`,
+      (event) =>
+        event.type === "command" &&
+        ((event.command.type === "accept" &&
+          event.command.questId === progress.questId) ||
+          (event.command.type === "switch_side" &&
+            event.command.toQuestId === progress.questId)),
+    );
+    if (
+      accepted &&
+      progress.acceptedAtTurn !== undefined &&
+      accepted.turnCount !== progress.acceptedAtTurn
+    ) {
+      invalidQuestSave(
+        `quest "${progress.questId}" acceptance turn is inconsistent.`,
+      );
+    }
+
+    const completed = requireEvent(
+      progress.completedEventId,
+      progress.completedAtSequence,
+      `quest "${progress.questId}" completion`,
+    );
+    const failed = requireEvent(
+      progress.failedEventId,
+      progress.failedAtSequence,
+      `quest "${progress.questId}" failure`,
+    );
+    const abandoned = requireEvent(
+      progress.abandonedEventId,
+      progress.abandonedAtSequence,
+      `quest "${progress.questId}" abandonment`,
+      (event) =>
+        event.type === "command" &&
+        ((event.command.type === "abandon" &&
+          event.command.questId === progress.questId) ||
+          (event.command.type === "switch_side" &&
+            event.command.fromQuestId === progress.questId)),
+    );
+    if (
+      (progress.status === "completed" && !completed) ||
+      (progress.status === "failed" && !failed) ||
+      (progress.status === "abandoned" && !abandoned)
+    ) {
+      invalidQuestSave(
+        `quest "${progress.questId}" terminal status has no event.`,
+      );
+    }
+    for (const stage of progress.stages) {
+      requireEvent(
+        undefined,
+        stage.completedAtSequence,
+        `stage "${stage.stageId}" completion`,
+      );
+      for (const objective of stage.objectives) {
+        requireEvent(
+          undefined,
+          objective.completedAtSequence,
+          `objective "${objective.objectiveId}" completion`,
+        );
+      }
+    }
+
+    const definition = definitions.get(progress.questId);
+    if (!definition)
+      invalidQuestSave(
+        `progress references missing quest "${progress.questId}".`,
+      );
+    const terminal =
+      progress.status === "completed"
+        ? { kind: "reward" as const, sequence: progress.completedAtSequence }
+        : progress.status === "failed"
+          ? { kind: "failure" as const, sequence: progress.failedAtSequence }
+          : progress.status === "abandoned"
+            ? {
+                kind: "abandon" as const,
+                sequence: progress.abandonedAtSequence,
+              }
+            : undefined;
+    if (terminal) {
+      const effects =
+        terminal.kind === "reward"
+          ? definition.rewards
+          : terminal.kind === "failure"
+            ? definition.consequences.failure
+            : definition.consequences.abandon;
+      const actual = records.outboxRecords.filter(
+        (entry) =>
+          entry.questId === progress.questId && entry.kind === terminal.kind,
+      );
+      if (effects.length === 0 && actual.length > 0) {
+        invalidQuestSave(
+          `quest "${progress.questId}" has an unexpected outbox effect.`,
+        );
+      }
+      if (effects.length > 0) {
+        const event = eventsBySequence.get(terminal.sequence ?? -1);
+        if (
+          actual.length !== 1 ||
+          !event ||
+          actual[0].eventId !== event.eventId ||
+          actual[0].sequence !== terminal.sequence ||
+          canonicalJson(actual[0].effects) !== canonicalJson(effects)
+        ) {
+          invalidQuestSave(
+            `quest "${progress.questId}" is missing its canonical outbox effect.`,
+          );
+        }
+      }
+    }
+  }
+
+  for (const entry of records.outboxRecords) {
+    const definition = definitions.get(entry.questId);
+    const progress = snapshot.progress.find(
+      (candidate) => candidate.questId === entry.questId,
+    );
+    const terminalSequence =
+      entry.kind === "reward"
+        ? progress?.completedAtSequence
+        : entry.kind === "failure"
+          ? progress?.failedAtSequence
+          : progress?.abandonedAtSequence;
+    const terminalEventId =
+      entry.kind === "reward"
+        ? progress?.completedEventId
+        : entry.kind === "failure"
+          ? progress?.failedEventId
+          : progress?.abandonedEventId;
+    if (
+      !definition ||
+      !progress ||
+      terminalSequence !== entry.sequence ||
+      (terminalEventId !== undefined && terminalEventId !== entry.eventId) ||
+      entry.id !==
+        `${snapshot.sessionId}:${definition.id}:${definition.revision}:${entry.kind}:${entry.eventId}`
+    ) {
+      invalidQuestSave("outbox entry does not match canonical quest progress.");
+    }
+  }
+}
+function validateQuestEventLinks(
+  events: PortableQuestSave["records"]["events"],
+  messages: readonly Message[],
+  sessionId: string,
+  evidenceByRun: ReadonlyMap<string, QuestReplayEvidence>,
+): void {
+  const eventByRunAndId = new Map(
+    events.map((entry) => [
+      `${entry.runId}\u0000${entry.eventRecord.eventId}`,
+      entry,
+    ]),
+  );
+  const messageById = new Map(messages.map((message) => [message.id, message]));
+  const v2ByRun = new Map(
+    [...evidenceByRun].filter(
+      (entry): entry is [string, QuestReplayEvidenceV2] =>
+        entry[1].version === 2,
+    ),
+  );
+  for (const [runId, evidence] of v2ByRun) {
+    const runMessageIds = new Set(evidence.runMessageIds);
+    if (runMessageIds.size !== evidence.runMessageIds.length) {
+      invalidQuestSave(`run "${runId}" has duplicate message membership.`);
+    }
+    for (const messageId of runMessageIds) {
+      if (messageById.get(messageId)?.sessionId !== sessionId) {
+        invalidQuestSave(
+          `run "${runId}" references a missing or foreign message.`,
+        );
+      }
+    }
+    if (
+      evidence.actionMessageId !== undefined &&
+      !runMessageIds.has(evidence.actionMessageId)
+    ) {
+      invalidQuestSave(
+        `run "${runId}" action message is absent from run membership.`,
+      );
+    }
+    const actionMessageIds = events.flatMap((entry) =>
+      entry.runId === runId &&
+      entry.eventRecord.type === "state_committed" &&
+      entry.eventRecord.playerMessageId !== undefined
+        ? [entry.eventRecord.playerMessageId]
+        : [],
+    );
+    if (
+      new Set(actionMessageIds).size > 1 ||
+      (actionMessageIds.length > 0 &&
+        evidence.actionMessageId !== actionMessageIds[0]) ||
+      (actionMessageIds.length === 0 && evidence.actionMessageId !== undefined)
+    ) {
+      invalidQuestSave(`run "${runId}" has inconsistent action message links.`);
+    }
+  }
+  const privatePlayerOnly = (
+    entry: PortableQuestSave["records"]["events"][number],
+  ) =>
+    entry.visibility === "private" &&
+    canonicalJson(entry.knownBy) === canonicalJson([PLAYER_ID]);
+  const requirePlayerMessage = (
+    messageId: string | undefined,
+    label: string,
+  ) => {
+    const message =
+      messageId === undefined ? undefined : messageById.get(messageId);
+    if (
+      !message ||
+      message.sessionId !== sessionId ||
+      message.role !== "PLAYER" ||
+      message.visibility !== "private"
+    ) {
+      invalidQuestSave(`${label} does not reference a private PLAYER message.`);
+    }
+  };
+  const lifecycleIndexes = new Set<string>();
+  for (const entry of events) {
+    const event = entry.eventRecord;
+    const replayEvidence = evidenceByRun.get(entry.runId);
+    const runMessageIds =
+      replayEvidence?.version === 2
+        ? new Set(replayEvidence.runMessageIds)
+        : undefined;
+    if (event.type === "state_committed") {
+      if (event.playerMessageId !== undefined) {
+        requirePlayerMessage(
+          event.playerMessageId,
+          `state event "${event.eventId}"`,
+        );
+        if (runMessageIds && !runMessageIds.has(event.playerMessageId)) {
+          invalidQuestSave(
+            `state event "${event.eventId}" message is outside its run.`,
+          );
+        }
+      }
+      if (
+        (event.npcLifecycleCoverage === "complete" ||
+          event.playerMessageId !== undefined) &&
+        !privatePlayerOnly(entry)
+      ) {
+        invalidQuestSave(
+          `state event "${event.eventId}" is not private to the player.`,
+        );
+      }
+      continue;
+    }
+    if (event.type === "npc_lifecycle_changed") {
+      const parent = eventByRunAndId.get(
+        `${entry.runId}\u0000${event.parentEventId}`,
+      );
+      const parentRecord = parent?.eventRecord;
+      if (
+        !parent ||
+        parentRecord?.type !== "state_committed" ||
+        parentRecord.sequence >= event.sequence ||
+        parentRecord.turnCount !== event.turnCount ||
+        parentRecord.npcLifecycleCoverage !== "complete" ||
+        parentRecord.playerMessageId === undefined
+      ) {
+        invalidQuestSave(
+          `lifecycle event "${event.eventId}" has no preceding covered state event.`,
+        );
+      }
+      requirePlayerMessage(
+        parentRecord.playerMessageId,
+        `lifecycle event "${event.eventId}" parent`,
+      );
+      if (runMessageIds && !runMessageIds.has(parentRecord.playerMessageId)) {
+        invalidQuestSave(
+          `lifecycle event "${event.eventId}" parent message is outside its run.`,
+        );
+      }
+      const key = `${entry.runId}\u0000${event.parentEventId}\u0000${event.effectIndex}`;
+      if (lifecycleIndexes.has(key))
+        invalidQuestSave("lifecycle effect indexes are duplicated.");
+      lifecycleIndexes.add(key);
+      if (!privatePlayerOnly(entry) || !privatePlayerOnly(parent)) {
+        invalidQuestSave(
+          `lifecycle event "${event.eventId}" is not private to the player.`,
+        );
+      }
+      continue;
+    }
+    if (
+      event.type === "proposal" &&
+      (replayEvidence?.version === 2 ||
+        (event.definition.provenance.kind === "proposal" &&
+          event.definition.provenance.actionEventId !== undefined))
+    ) {
+      const provenance = event.definition.provenance;
+      if (
+        provenance.kind !== "proposal" ||
+        provenance.actionEventId === undefined
+      ) {
+        invalidQuestSave(
+          `proposal "${event.eventId}" has no same-run action provenance.`,
+        );
+      }
+      const parent = eventByRunAndId.get(
+        `${entry.runId}\u0000${provenance.actionEventId}`,
+      );
+      const parentRecord = parent?.eventRecord;
+      if (
+        !parent ||
+        parentRecord?.type !== "state_committed" ||
+        parentRecord.sequence >= event.sequence ||
+        parentRecord.turnCount !== event.turnCount ||
+        parentRecord.playerMessageId === undefined
+      ) {
+        invalidQuestSave(
+          `proposal "${event.eventId}" has no preceding same-run action event.`,
+        );
+      }
+      requirePlayerMessage(
+        parentRecord.playerMessageId,
+        `proposal "${event.eventId}" action`,
+      );
+      if (
+        runMessageIds &&
+        (!runMessageIds.has(parentRecord.playerMessageId) ||
+          replayEvidence?.version !== 2 ||
+          replayEvidence.actionMessageId !== parentRecord.playerMessageId)
+      ) {
+        invalidQuestSave(
+          `proposal "${event.eventId}" action message is outside its run.`,
+        );
+      }
+      if (!privatePlayerOnly(entry) || !privatePlayerOnly(parent)) {
+        invalidQuestSave(
+          `proposal "${event.eventId}" is not private to the player.`,
+        );
+      }
+    }
+  }
+}
+
+function validateQuestReplayEvidence(
+  evidence: QuestReplayEvidence,
+  events: PortableQuestSave["records"]["events"],
+  records: PortableQuestSave["records"],
+  session: GameSession,
+  references: QuestReferenceIndex,
+  requireMemoryNotes: boolean,
+  knownFactIds: readonly string[],
+): {
+  snapshot: PortableQuestSave["snapshot"];
+  memoryNotes: QuestMemoryNote[];
+  state?: SessionState;
+} {
+  if (evidence.version === 2) {
+    const eventGroup = events
+      .filter((entry) => entry.runId === evidence.runId)
+      .sort(
+        (left, right) => left.eventRecord.sequence - right.eventRecord.sequence,
+      );
+    const sequences = eventGroup.map((entry) => entry.eventRecord.sequence);
+    if (
+      eventGroup.length === 0 ||
+      eventGroup.some((entry) => entry.revision !== evidence.revision) ||
+      evidence.firstSequence !== sequences[0]
+    ) {
+      invalidQuestSave(
+        `replay evidence for run "${evidence.runId}" is not bound to its events.`,
+      );
+    }
+    const beforeSnapshot = parseQuestSessionState(
+      evidence.beforeSnapshot,
+      references,
+    );
+    if (
+      beforeSnapshot.sessionId !== session.id ||
+      beforeSnapshot.lastSequence !== sequences[0] - 1
+    ) {
+      invalidQuestSave(
+        `replay evidence for run "${evidence.runId}" has an invalid before snapshot.`,
+      );
+    }
+    const referenceKeys = [
+      "npcIds",
+      "itemIds",
+      "attributeIds",
+      "resourceIds",
+      "relationshipIds",
+      "locationIds",
+      "factIds",
+      "flagIds",
+      "questIds",
+    ] as const;
+    const sourceReferences = createQuestReferenceIndex(
+      evidence.definitionSnapshot,
+      evidence.actionState,
+      beforeSnapshot.definitions.map((definition) => definition.id),
+    );
+    for (const key of referenceKeys) {
+      if (sourceReferences[key].some((id) => !references[key].includes(id))) {
+        invalidQuestSave(
+          `replay evidence for run "${evidence.runId}" references a non-canonical target.`,
+        );
+      }
+    }
+    const eventIds = new Set(
+      eventGroup.map(({ eventRecord }) => eventRecord.eventId),
+    );
+    const replayed = replayQuestRun({
+      sessionId: session.id,
+      game: evidence.definitionSnapshot,
+      worldMap: evidence.definitionSnapshot.worldMap,
+      beforeSnapshot,
+      actionState: evidence.actionState,
+      knownFactIds,
+      events: eventGroup,
+      outboxRecords: records.outboxRecords.filter((entry) =>
+        eventIds.has(entry.eventId),
+      ),
+    });
+    const memoryNotesByEvent = new Map<string, QuestMemoryNote[]>();
+    for (const note of records.memoryNotes) {
+      if (note.runId !== evidence.runId) continue;
+      const current = memoryNotesByEvent.get(note.eventId) ?? [];
+      current.push(note);
+      memoryNotesByEvent.set(note.eventId, current);
+    }
+    const replayedMemoryNotes = replayed.steps.flatMap(
+      ({ stored, before, after }) =>
+        deriveQuestMemoryNotes({
+          before,
+          after,
+          event: stored.eventRecord,
+          runId: stored.runId,
+          revision: stored.revision,
+          actor: stored.actor,
+          visibility: stored.visibility,
+          knownBy: stored.knownBy,
+          occurredAt: stored.occurredAt,
+        }),
+    );
+    for (const { stored, before, after } of replayed.steps) {
+      const expected = deriveQuestMemoryNotes({
+        before,
+        after,
+        event: stored.eventRecord,
+        runId: stored.runId,
+        revision: stored.revision,
+        actor: stored.actor,
+        visibility: stored.visibility,
+        knownBy: stored.knownBy,
+        occurredAt: stored.occurredAt,
+      }).sort((left, right) => left.id.localeCompare(right.id));
+      const actual = [
+        ...(memoryNotesByEvent.get(stored.eventRecord.eventId) ?? []),
+      ].sort((left, right) => left.id.localeCompare(right.id));
+      if (
+        requireMemoryNotes &&
+        canonicalJson(expected) !== canonicalJson(actual)
+      ) {
+        invalidQuestSave(
+          `quest memory notes for event ${stored.eventRecord.eventId} do not reproduce.`,
+        );
+      }
+    }
+    return {
+      snapshot: replayed.snapshot,
+      state: replayed.state,
+      memoryNotes: replayedMemoryNotes,
+    };
+  }
+  const eventGroup = events.filter((entry) => entry.runId === evidence.runId);
+  const sequences = eventGroup.map((entry) => entry.eventRecord.sequence);
+  if (
+    eventGroup.length === 0 ||
+    eventGroup.some((entry) => entry.revision !== evidence.revision) ||
+    canonicalJson(sequences) !==
+      canonicalJson(evidence.evaluationStates.map((entry) => entry.sequence))
+  ) {
+    invalidQuestSave(
+      `replay evidence for run "${evidence.runId}" is not bound to its events.`,
+    );
+  }
+  if (
+    sequences.some(
+      (sequence, index) =>
+        !Number.isSafeInteger(sequence) ||
+        sequence < 1 ||
+        (index > 0 && sequence !== sequences[index - 1] + 1),
+    )
+  ) {
+    invalidQuestSave(
+      `replay evidence for run "${evidence.runId}" has invalid sequences.`,
+    );
+  }
+  const beforeSnapshot = parseQuestSessionState(
+    evidence.beforeSnapshot,
+    references,
+  );
+  if (
+    beforeSnapshot.sessionId !== session.id ||
+    beforeSnapshot.lastSequence !== sequences[0] - 1
+  ) {
+    invalidQuestSave(
+      `replay evidence for run "${evidence.runId}" has an invalid before snapshot.`,
+    );
+  }
+
+  const referenceKeys = [
+    "npcIds",
+    "itemIds",
+    "attributeIds",
+    "resourceIds",
+    "relationshipIds",
+    "locationIds",
+    "factIds",
+    "flagIds",
+    "questIds",
+  ] as const;
+  for (const evaluation of evidence.evaluationStates) {
+    const sourceReferences = createQuestReferenceIndex(
+      evidence.definitionSnapshot,
+      evaluation.state,
+      beforeSnapshot.definitions.map((definition) => definition.id),
+    );
+    for (const key of referenceKeys) {
+      if (sourceReferences[key].some((id) => !references[key].includes(id))) {
+        invalidQuestSave(
+          `replay evidence for run "${evidence.runId}" references a non-canonical target.`,
+        );
+      }
+    }
+  }
+
+  let replayState = beforeSnapshot;
+  const evaluationBySequence = new Map(
+    evidence.evaluationStates.map((entry) => [entry.sequence, entry.state]),
+  );
+  const outboxByEvent = new Map<
+    string,
+    PortableQuestSave["records"]["outboxRecords"]
+  >();
+  for (const entry of records.outboxRecords) {
+    const current = outboxByEvent.get(entry.eventId) ?? [];
+    current.push(entry);
+    outboxByEvent.set(entry.eventId, current);
+  }
+  const memoryNotesByEvent = new Map<string, QuestMemoryNote[]>();
+  for (const note of records.memoryNotes) {
+    const current = memoryNotesByEvent.get(note.eventId) ?? [];
+    current.push(note);
+    memoryNotesByEvent.set(note.eventId, current);
+  }
+  const replayedMemoryNotes: QuestMemoryNote[] = [];
+  for (const stored of eventGroup) {
+    const event = stored.eventRecord;
+    const evaluationState = evaluationBySequence.get(event.sequence);
+    if (!evaluationState) {
+      invalidQuestSave(`quest event ${event.eventId} has no evaluation state.`);
+    }
+    const context = createQuestRuntimeContext({
+      sessionId: session.id,
+      sequence: event.sequence,
+      turnCount: event.turnCount,
+      game: evidence.definitionSnapshot,
+      state: evaluationState,
+      questIds: replayState.definitions.map((definition) => definition.id),
+    });
+    let replayEvent: QuestVerifiedEvent = event;
+    if (event.type === "proposal") {
+      const { provenance, ...definition } = event.definition;
+      if (
+        provenance.kind !== "proposal" ||
+        provenance.sourceEventId !== event.eventId ||
+        provenance.sequence !== event.sequence
+      ) {
+        invalidQuestSave(
+          `quest proposal event ${event.eventId} has invalid stamped provenance.`,
+        );
+      }
+      replayEvent = {
+        type: "proposal",
+        source: "validated-proposal",
+        eventId: event.eventId,
+        sequence: event.sequence,
+        turnCount: event.turnCount,
+        definition,
+        ...(provenance.actionEventId === undefined
+          ? {}
+          : { actionEventId: provenance.actionEventId }),
+        ...(provenance.proposerNpcId === undefined
+          ? {}
+          : { proposerNpcId: provenance.proposerNpcId }),
+      };
+    }
+    const reduction = reduceQuestSession(replayState, replayEvent, context);
+    if (canonicalJson(reduction.eventRecord) !== canonicalJson(event)) {
+      invalidQuestSave(`quest event ${event.eventId} does not reproduce.`);
+    }
+    const expectedOutbox = [...reduction.outboxRecords].sort((a, b) =>
+      a.id.localeCompare(b.id),
+    );
+    const actualOutbox = [...(outboxByEvent.get(event.eventId) ?? [])].sort(
+      (a, b) => a.id.localeCompare(b.id),
+    );
+    if (canonicalJson(expectedOutbox) !== canonicalJson(actualOutbox)) {
+      invalidQuestSave(
+        `quest event ${event.eventId} has inconsistent outbox effects.`,
+      );
+    }
+    const expectedMemoryNotes = deriveQuestMemoryNotes({
+      before: replayState,
+      after: reduction.session,
+      event,
+      runId: stored.runId,
+      revision: stored.revision,
+      actor: stored.actor,
+      visibility: stored.visibility,
+      knownBy: stored.knownBy,
+      occurredAt: stored.occurredAt,
+    });
+    const actualMemoryNotes = [
+      ...(memoryNotesByEvent.get(event.eventId) ?? []),
+    ].sort((left, right) => left.id.localeCompare(right.id));
+    if (
+      requireMemoryNotes &&
+      canonicalJson(expectedMemoryNotes) !== canonicalJson(actualMemoryNotes)
+    ) {
+      invalidQuestSave(
+        `quest memory notes for event ${event.eventId} do not reproduce.`,
+      );
+    }
+    replayedMemoryNotes.push(...expectedMemoryNotes);
+    replayState = reduction.session;
+  }
+  return { snapshot: replayState, memoryNotes: replayedMemoryNotes };
+}
+
+function parsePortableQuestSave(
+  raw: unknown,
+  game: GameDefinition,
+  session: GameSession,
+  messages: readonly Message[],
+  deriveMissingMemoryNotes = false,
+  rawWorldEvents?: unknown,
+): PortableQuestSave {
+  try {
+    if (!isObject(raw)) invalidQuestSave("quest section must be an object.");
+    const version = raw.version;
+    if (
+      version !== 1 &&
+      version !== 2 &&
+      version !== 3 &&
+      version !== 4 &&
+      version !== 5
+    ) {
+      invalidQuestSave("quest section version or replay coverage is invalid.");
+    }
+    const rawReplayEvidence = raw.replayEvidence;
+    const rawDefinitionSnapshots = raw.definitionSnapshots;
+    const allowed = [
+      "version",
+      "snapshot",
+      "records",
+      "replayCoverage",
+      "replayEvidence",
+      ...(version >= 3 ? ["definitionSnapshots"] : []),
+      ...(version >= 4 ? ["npcLifecycleCoverage"] : []),
+    ];
+    if (
+      Object.keys(raw).some((key) => !allowed.includes(key)) ||
+      !Array.isArray(rawReplayEvidence) ||
+      (raw.replayCoverage !== "complete" &&
+        raw.replayCoverage !== "legacy-incomplete") ||
+      (version >= 3 && !Array.isArray(rawDefinitionSnapshots)) ||
+      (version >= 4 &&
+        raw.npcLifecycleCoverage !== "complete" &&
+        raw.npcLifecycleCoverage !== "legacy-incomplete")
+    ) {
+      invalidQuestSave("quest section version or replay coverage is invalid.");
+    }
+
+    const effectiveDefinition = pickGameDefinition({
+      ...game,
+      ...(session.worldMap === undefined ? {} : { worldMap: session.worldMap }),
+    });
+    if (validateDefinition(effectiveDefinition).length > 0) {
+      invalidQuestSave("effective session definition is not canonical.");
+    }
+    const sourceDefinitions: GameDefinition[] =
+      version >= 3 && Array.isArray(rawDefinitionSnapshots)
+        ? rawDefinitionSnapshots.map((entry) => {
+            const definition = pickGameDefinition(entry);
+            if (
+              validateDefinition(definition).length > 0 ||
+              !historicalDefinitionMatches(definition, effectiveDefinition)
+            ) {
+              invalidQuestSave(
+                "replay evidence definition is not a historical canonical snapshot.",
+              );
+            }
+            return definition;
+          })
+        : [];
+    if (
+      new Set(sourceDefinitions.map(canonicalJson)).size !==
+      sourceDefinitions.length
+    ) {
+      invalidQuestSave("definition snapshot dictionary contains duplicates.");
+    }
+    const usedDefinitionIndexes = new Set<number>();
+    type PendingReplayEvidence =
+      | (Omit<QuestReplayEvidenceV1, "beforeSnapshot"> & {
+          beforeSnapshot: unknown;
+        })
+      | (Omit<QuestReplayEvidenceV2, "beforeSnapshot"> & {
+          beforeSnapshot: unknown;
+        });
+    const pendingEvidence: PendingReplayEvidence[] = rawReplayEvidence.map(
+      (entry) => {
+        if (!isObject(entry)) {
+          invalidQuestSave("replay evidence must be an object.");
+        }
+        const isVersion1 = entry.version === 1;
+        const isVersion2 = version === 5 && entry.version === 2;
+        const dictionary = version >= 3;
+        const fields = [
+          "version",
+          "runId",
+          "revision",
+          "beforeSnapshot",
+          ...(isVersion1
+            ? ["evaluationStates"]
+            : [
+                "firstSequence",
+                "actionState",
+                "preActionState",
+                "runMessageIds",
+                "actionMessageId",
+              ]),
+          ...(dictionary ? ["definitionIndex"] : ["definitionSnapshot"]),
+        ];
+        if (
+          Object.keys(entry).some((key) => !fields.includes(key)) ||
+          (!isVersion1 && !isVersion2) ||
+          typeof entry.runId !== "string" ||
+          !entry.runId.trim() ||
+          entry.runId !== entry.runId.trim() ||
+          entry.runId.length > 256 ||
+          entry.runId.includes("\0") ||
+          typeof entry.revision !== "number" ||
+          !Number.isSafeInteger(entry.revision) ||
+          entry.revision < 0
+        ) {
+          invalidQuestSave("replay evidence shape is invalid.");
+        }
+        let definition: GameDefinition;
+        if (dictionary) {
+          if (
+            typeof entry.definitionIndex !== "number" ||
+            !Number.isSafeInteger(entry.definitionIndex) ||
+            entry.definitionIndex < 0 ||
+            entry.definitionIndex >= sourceDefinitions.length
+          ) {
+            invalidQuestSave(
+              "replay evidence definition reference is invalid.",
+            );
+          }
+          const snapshot = sourceDefinitions[entry.definitionIndex];
+          if (!snapshot) {
+            invalidQuestSave(
+              "replay evidence definition reference is missing.",
+            );
+          }
+          definition = snapshot;
+          usedDefinitionIndexes.add(entry.definitionIndex);
+        } else {
+          definition = pickGameDefinition(entry.definitionSnapshot);
+        }
+        if (
+          validateDefinition(definition).length > 0 ||
+          !historicalDefinitionMatches(definition, effectiveDefinition)
+        ) {
+          invalidQuestSave(
+            "replay evidence definition is not a historical canonical snapshot.",
+          );
+        }
+        if (isVersion1) {
+          if (
+            !Array.isArray(entry.evaluationStates) ||
+            entry.evaluationStates.length === 0
+          ) {
+            invalidQuestSave("replay evidence shape is invalid.");
+          }
+          let previousSequence = 0;
+          const evaluationStates = entry.evaluationStates.map((evaluation) => {
+            if (
+              !isObject(evaluation) ||
+              Object.keys(evaluation).some(
+                (key) => key !== "sequence" && key !== "state",
+              ) ||
+              typeof evaluation.sequence !== "number" ||
+              !Number.isSafeInteger(evaluation.sequence) ||
+              evaluation.sequence <= previousSequence ||
+              !("state" in evaluation)
+            ) {
+              invalidQuestSave(
+                "replay evaluation states must be ordered, unique, and sequenced.",
+              );
+            }
+            previousSequence = evaluation.sequence;
+            return {
+              sequence: evaluation.sequence,
+              state: parseQuestEvaluationState(
+                evaluation.state,
+                definition,
+                session,
+              ),
+            };
+          });
+          return {
+            version: 1,
+            runId: entry.runId,
+            revision: entry.revision,
+            beforeSnapshot: entry.beforeSnapshot,
+            evaluationStates,
+            definitionSnapshot: definition,
+          };
+        }
+        if (
+          typeof entry.firstSequence !== "number" ||
+          !Number.isSafeInteger(entry.firstSequence) ||
+          entry.firstSequence < 1 ||
+          !Array.isArray(entry.runMessageIds) ||
+          entry.runMessageIds.length === 0 ||
+          entry.runMessageIds.some(
+            (id) =>
+              typeof id !== "string" ||
+              id.length === 0 ||
+              id.length > 256 ||
+              id.trim() !== id ||
+              id.includes("\0"),
+          )
+        ) {
+          invalidQuestSave("version 2 replay evidence shape is invalid.");
+        }
+        const actionMessageId =
+          entry.actionMessageId === undefined
+            ? undefined
+            : entry.actionMessageId;
+        if (
+          actionMessageId !== undefined &&
+          (typeof actionMessageId !== "string" ||
+            actionMessageId.length === 0 ||
+            actionMessageId.length > 256 ||
+            actionMessageId.trim() !== actionMessageId ||
+            actionMessageId.includes("\0") ||
+            !entry.runMessageIds.includes(actionMessageId))
+        ) {
+          invalidQuestSave("version 2 replay action message is invalid.");
+        }
+        return {
+          version: 2,
+          runId: entry.runId,
+          revision: entry.revision,
+          firstSequence: entry.firstSequence,
+          beforeSnapshot: entry.beforeSnapshot,
+          actionState: parseQuestEvaluationState(
+            entry.actionState,
+            definition,
+            session,
+          ),
+          ...(entry.preActionState === undefined
+            ? {}
+            : {
+                preActionState: parseQuestEvaluationState(
+                  entry.preActionState,
+                  definition,
+                  session,
+                ),
+              }),
+          runMessageIds: [...entry.runMessageIds] as string[],
+          ...(actionMessageId === undefined ? {} : { actionMessageId }),
+          definitionSnapshot: definition,
+        };
+      },
+    );
+    if (
+      version >= 3 &&
+      usedDefinitionIndexes.size !== sourceDefinitions.length
+    ) {
+      invalidQuestSave(
+        "definition snapshot dictionary contains unused entries.",
+      );
+    }
+
+    const rawSnapshot = isObject(raw.snapshot) ? raw.snapshot : {};
+    const rawDefinitions = Array.isArray(rawSnapshot.definitions)
+      ? rawSnapshot.definitions
+      : [];
+    const questIds = rawDefinitions.flatMap((entry) =>
+      isObject(entry) && typeof entry.id === "string" ? [entry.id] : [],
+    );
+    const referenceIndexes = [
+      session.state,
+      ...pendingEvidence.flatMap((entry) =>
+        entry.version === 1
+          ? entry.evaluationStates.map((evaluation) => evaluation.state)
+          : [
+              entry.actionState,
+              ...(entry.preActionState ? [entry.preActionState] : []),
+            ],
+      ),
+    ].map((state) =>
+      createQuestReferenceIndex(effectiveDefinition, state, questIds),
+    );
+    const merged = (field: keyof QuestReferenceIndex) => [
+      ...new Set(referenceIndexes.flatMap((index) => index[field])),
+    ];
+    const references: QuestReferenceIndex = {
+      npcIds: merged("npcIds"),
+      itemIds: merged("itemIds"),
+      attributeIds: merged("attributeIds"),
+      resourceIds: merged("resourceIds"),
+      relationshipIds: merged("relationshipIds"),
+      locationIds: merged("locationIds"),
+      factIds: merged("factIds"),
+      flagIds: merged("flagIds"),
+      questIds: merged("questIds"),
+    };
+    const snapshot = parseQuestSessionState(raw.snapshot, references);
+    if (snapshot.sessionId !== session.id) {
+      invalidQuestSave("snapshot belongs to another session.");
+    }
+    const catalog = parseQuestCatalog(
+      effectiveDefinition.questCatalog ?? {
+        version: 1,
+        revision: 1,
+        quests: [],
+      },
+      references,
+    );
+    if (snapshot.catalogRevision !== catalog.revision) {
+      invalidQuestSave("catalog revision does not match the canonical game.");
+    }
+    const definitions = new Map(
+      snapshot.definitions.map((definition) => [definition.id, definition]),
+    );
+    for (const authored of catalog.quests) {
+      if (
+        canonicalJson(definitions.get(authored.id)) !== canonicalJson(authored)
+      ) {
+        invalidQuestSave(
+          `authored quest "${authored.id}" differs from the canonical catalog.`,
+        );
+      }
+    }
+    for (const definition of snapshot.definitions) {
+      if (
+        definition.provenance.kind === "authored" &&
+        !catalog.quests.some((entry) => entry.id === definition.id)
+      ) {
+        invalidQuestSave(
+          `authored quest "${definition.id}" is not in the canonical catalog.`,
+        );
+      }
+    }
+    if (!isObject(raw.records)) {
+      invalidQuestSave("quest records must be an object.");
+    }
+    const recordFields = ["version", "events", "outboxRecords", "memoryNotes"];
+    if (
+      (version === 1 && "memoryNotes" in raw.records) ||
+      (version >= 2 && !("memoryNotes" in raw.records))
+    ) {
+      invalidQuestSave(
+        "quest memory notes do not match the quest section version.",
+      );
+    }
+    if (Object.keys(raw.records).some((key) => !recordFields.includes(key))) {
+      invalidQuestSave("quest records contain unsupported fields.");
+    }
+    const parsedRecords = parseQuestPortableRecords(
+      {
+        version: raw.records.version,
+        events: raw.records.events,
+        outboxRecords: raw.records.outboxRecords,
+      },
+      references,
+    );
+    const records: PortableQuestSave["records"] = {
+      ...parsedRecords,
+      memoryNotes:
+        version >= 2
+          ? parseQuestMemoryNotes(raw.records.memoryNotes, references)
+          : [],
+    };
+    let priorTurnCount = 0;
+    const eventsById = new Map(
+      records.events.map((stored) => [stored.eventRecord.eventId, stored]),
+    );
+    for (const note of records.memoryNotes) {
+      const stored = eventsById.get(note.eventId);
+      if (
+        !stored ||
+        note.runId !== stored.runId ||
+        note.revision !== stored.revision ||
+        note.actor !== stored.actor ||
+        note.sequence !== stored.eventRecord.sequence ||
+        note.visibility !== stored.visibility ||
+        canonicalJson(note.knownBy) !== canonicalJson(stored.knownBy) ||
+        note.occurredAt !== stored.occurredAt
+      ) {
+        invalidQuestSave(
+          `memory note ${note.id} is not bound to its quest event metadata.`,
+        );
+      }
+    }
+    for (const [index, stored] of records.events.entries()) {
+      const event = stored.eventRecord;
+      if (
+        event.sequence !== index + 1 ||
+        event.turnCount < priorTurnCount ||
+        event.turnCount > priorTurnCount + 1
+      ) {
+        invalidQuestSave("event sequences or turn counts are not contiguous.");
+      }
+      priorTurnCount = event.turnCount;
+    }
+    if (
+      snapshot.lastSequence !== records.events.length ||
+      snapshot.turnCount !== priorTurnCount
+    ) {
+      invalidQuestSave("snapshot sequence does not match the event ledger.");
+    }
+    const knownActors = new Set([
+      PLAYER_ID,
+      "narrator",
+      ...effectiveDefinition.npcs.map((npc) => npc.id),
+    ]);
+    const groups = new Map<
+      string,
+      {
+        revision: number;
+        actor: string;
+        visibility: string;
+        knownBy: string[];
+        occurredAt: string;
+        sequences: number[];
+      }
+    >();
+    let previousRunRevision = -1;
+    for (const stored of records.events) {
+      if (stored.knownBy.some((id) => !knownActors.has(id))) {
+        invalidQuestSave(
+          `event ${stored.eventRecord.eventId} visibility references an unknown actor.`,
+        );
+      }
+      const group = groups.get(stored.runId);
+      if (!group) {
+        if (stored.revision <= previousRunRevision) {
+          invalidQuestSave("quest run revisions are not strictly increasing.");
+        }
+        previousRunRevision = stored.revision;
+        groups.set(stored.runId, {
+          revision: stored.revision,
+          actor: stored.actor,
+          visibility: stored.visibility,
+          knownBy: stored.knownBy,
+          occurredAt: stored.occurredAt,
+          sequences: [stored.eventRecord.sequence],
+        });
+      } else {
+        if (
+          group.revision !== stored.revision ||
+          group.actor !== stored.actor ||
+          group.visibility !== stored.visibility ||
+          canonicalJson(group.knownBy) !== canonicalJson(stored.knownBy) ||
+          group.occurredAt !== stored.occurredAt
+        ) {
+          invalidQuestSave(
+            `run "${stored.runId}" has inconsistent event metadata.`,
+          );
+        }
+        group.sequences.push(stored.eventRecord.sequence);
+      }
+    }
+    for (const [runId, group] of groups) {
+      if (
+        group.sequences.some(
+          (sequence, index) =>
+            index > 0 && sequence !== group.sequences[index - 1] + 1,
+        )
+      ) {
+        invalidQuestSave(`run "${runId}" has non-contiguous event sequences.`);
+      }
+    }
+
+    const normalizedEvidence = pendingEvidence.map((entry) => {
+      const beforeSnapshot = parseQuestSessionState(
+        entry.beforeSnapshot,
+        references,
+      );
+      const group = groups.get(entry.runId);
+      const sequences =
+        entry.version === 1
+          ? entry.evaluationStates.map((evaluation) => evaluation.sequence)
+          : (group?.sequences ?? []);
+      const firstSequence =
+        entry.version === 1
+          ? entry.evaluationStates[0]?.sequence
+          : entry.firstSequence;
+      if (
+        !group ||
+        group.revision !== entry.revision ||
+        (entry.version === 1
+          ? canonicalJson(group.sequences) !== canonicalJson(sequences)
+          : entry.firstSequence !== group.sequences[0]) ||
+        firstSequence === undefined ||
+        beforeSnapshot.sessionId !== session.id ||
+        beforeSnapshot.lastSequence !== firstSequence - 1 ||
+        beforeSnapshot.catalogRevision !== snapshot.catalogRevision ||
+        beforeSnapshot.turnCount !==
+          (firstSequence === 1
+            ? 0
+            : records.events[firstSequence - 2]?.eventRecord.turnCount)
+      ) {
+        invalidQuestSave(
+          `replay evidence for run "${entry.runId}" has an invalid checkpoint.`,
+        );
+      }
+      return { ...entry, beforeSnapshot };
+    });
+    const definitionSnapshots: GameDefinition[] = [];
+    const definitionIndexes = new Map<string, number>();
+    const replayEvidence: PortableQuestReplayEvidence[] =
+      normalizedEvidence.map((entry) => {
+        const { definitionSnapshot, ...portableEntry } = entry;
+        const key = canonicalJson(definitionSnapshot);
+        let definitionIndex = definitionIndexes.get(key);
+        if (definitionIndex === undefined) {
+          definitionIndex = definitionSnapshots.length;
+          definitionIndexes.set(key, definitionIndex);
+          definitionSnapshots.push(definitionSnapshot);
+        }
+        return { ...portableEntry, definitionIndex };
+      });
+    const evidenceByRun = new Map<string, QuestReplayEvidence>();
+    for (const evidence of normalizedEvidence) {
+      if (evidenceByRun.has(evidence.runId)) {
+        invalidQuestSave(
+          `duplicate replay evidence for run "${evidence.runId}".`,
+        );
+      }
+      if (!groups.has(evidence.runId)) {
+        invalidQuestSave(
+          `replay evidence references unknown run "${evidence.runId}".`,
+        );
+      }
+      evidenceByRun.set(evidence.runId, evidence);
+    }
+    validateQuestEventLinks(
+      records.events,
+      messages,
+      session.id,
+      evidenceByRun,
+    );
+    for (const note of records.memoryNotes) {
+      if (!evidenceByRun.has(note.runId)) {
+        invalidQuestSave(
+          `memory note ${note.id} has no replay evidence for run "${note.runId}".`,
+        );
+      }
+    }
+    validateQuestProgressReferences(snapshot, records);
+    const stateEvents = records.events.filter(
+      (entry) => entry.eventRecord.type === "state_committed",
+    );
+    const completeMarkedRuns = new Set(
+      stateEvents.flatMap((entry) =>
+        entry.eventRecord.type === "state_committed" &&
+        entry.eventRecord.npcLifecycleCoverage === "complete"
+          ? [entry.runId]
+          : [],
+      ),
+    );
+    const completeMarkedRunsHaveEvidence = [...completeMarkedRuns].every(
+      (runId) => evidenceByRun.get(runId)?.version === 2,
+    );
+    const npcLifecycleCoverage: PortableQuestSave["npcLifecycleCoverage"] =
+      stateEvents.length > 0 &&
+      [...groups.keys()].every(
+        (runId) => evidenceByRun.get(runId)?.version === 2,
+      ) &&
+      stateEvents.every(
+        (entry) =>
+          entry.eventRecord.type === "state_committed" &&
+          entry.eventRecord.npcLifecycleCoverage === "complete",
+      ) &&
+      completeMarkedRunsHaveEvidence
+        ? "complete"
+        : "legacy-incomplete";
+    if (version === 5 && raw.npcLifecycleCoverage !== npcLifecycleCoverage) {
+      invalidQuestSave(
+        "lifecycle coverage marker does not match event markers and replay evidence.",
+      );
+    }
+    const replayedByLastSequence = new Map<
+      number,
+      PortableQuestSave["snapshot"]
+    >();
+    const replayedStateByLastSequence = new Map<number, SessionState>();
+    const firstSequence = (entry: QuestReplayEvidence): number =>
+      entry.version === 1
+        ? entry.evaluationStates[0].sequence
+        : entry.firstSequence;
+    const sortedEvidence = [...normalizedEvidence].sort(
+      (left, right) => firstSequence(left) - firstSequence(right),
+    );
+    let previousDefinition: GameDefinition | undefined;
+    const replayedMemoryNotes: QuestMemoryNote[] = [];
+    const knownFactIds = new Set<string>();
+    let previousReplayState: SessionState | undefined;
+    let previousRevision: number | undefined;
+    for (const evidence of sortedEvidence) {
+      if (
+        previousDefinition &&
+        !definitionsAreAppendOnly(
+          previousDefinition,
+          evidence.definitionSnapshot,
+        )
+      ) {
+        invalidQuestSave(
+          `replay evidence for run "${evidence.runId}" rewrites dynamic definition history.`,
+        );
+      }
+      previousDefinition = evidence.definitionSnapshot;
+      if (evidence.version === 2) {
+        if (
+          evidence.preActionState &&
+          previousReplayState &&
+          previousRevision !== undefined &&
+          evidence.revision === previousRevision + 1 &&
+          canonicalJson(evidence.preActionState) !==
+            canonicalJson(previousReplayState)
+        ) {
+          invalidQuestSave(
+            `replay evidence for run "${evidence.runId}" breaks the preceding game state.`,
+          );
+        }
+        for (const fact of evidence.preActionState?.facts ?? [])
+          knownFactIds.add(fact.id);
+        for (const fact of evidence.actionState.facts)
+          knownFactIds.add(fact.id);
+      } else {
+        for (const evaluation of evidence.evaluationStates) {
+          for (const fact of evaluation.state.facts) knownFactIds.add(fact.id);
+        }
+      }
+      const after = validateQuestReplayEvidence(
+        evidence,
+        records.events,
+        records,
+        session,
+        references,
+        version >= 2 && !deriveMissingMemoryNotes,
+        [...knownFactIds],
+      );
+      replayedMemoryNotes.push(...after.memoryNotes);
+      previousReplayState = after.state;
+      previousRevision = evidence.revision;
+      for (const fact of after.state?.facts ?? []) knownFactIds.add(fact.id);
+      const lastSequence =
+        evidence.version === 1
+          ? evidence.evaluationStates.at(-1)?.sequence
+          : after.snapshot.lastSequence;
+      if (lastSequence !== undefined) {
+        replayedByLastSequence.set(lastSequence, after.snapshot);
+        if (evidence.version === 2 && after.state !== undefined) {
+          replayedStateByLastSequence.set(lastSequence, after.state);
+        }
+      }
+      const previous = replayedByLastSequence.get(firstSequence(evidence) - 1);
+      if (
+        previous &&
+        canonicalJson(previous) !== canonicalJson(evidence.beforeSnapshot)
+      ) {
+        invalidQuestSave(
+          `replay evidence for run "${evidence.runId}" breaks the preceding transition.`,
+        );
+      }
+    }
+    const replayedSnapshot = replayedByLastSequence.get(snapshot.lastSequence);
+    if (
+      replayedSnapshot &&
+      canonicalJson(replayedSnapshot) !== canonicalJson(snapshot)
+    ) {
+      invalidQuestSave("final quest snapshot contradicts its replay evidence.");
+    }
+    const replayedState = replayedStateByLastSequence.get(
+      snapshot.lastSequence,
+    );
+    const worldEvents =
+      rawWorldEvents === undefined
+        ? undefined
+        : parsePortableWorldEvents(
+            rawWorldEvents,
+            session.id,
+            messages,
+            records.events,
+            effectiveDefinition.items.map(({ id }) => id),
+          );
+    const continuous = sortedEvidence.every((entry, index) =>
+      index === 0
+        ? initialStateAnchorsQuestReplay(entry) ||
+          openingAnchorsQuestReplay(entry, worldEvents?.events ?? [])
+        : entry.version === 2 &&
+          entry.preActionState !== undefined &&
+          entry.revision === sortedEvidence[index - 1].revision + 1,
+    );
+    const complete =
+      version === 5 &&
+      records.events.length > 0 &&
+      !hasUnanchoredFactWitness(sortedEvidence) &&
+      evidenceByRun.size === groups.size &&
+      sortedEvidence.every((entry) => entry.version === 2) &&
+      continuous &&
+      replayedSnapshot !== undefined &&
+      replayedState !== undefined &&
+      canonicalJson(replayedState) === canonicalJson(session.state);
+    const explicitlyIncompleteEmptyLedger =
+      records.events.length === 0 &&
+      replayEvidence.length === 0 &&
+      raw.replayCoverage === "legacy-incomplete";
+    const legacyWithoutWitness =
+      raw.replayCoverage === "complete" &&
+      sortedEvidence.length > 0 &&
+      sortedEvidence.every(
+        (entry) => entry.version !== 2 || entry.preActionState === undefined,
+      );
+    if (
+      version === 5 &&
+      raw.replayCoverage !== (complete ? "complete" : "legacy-incomplete") &&
+      !explicitlyIncompleteEmptyLedger &&
+      !legacyWithoutWitness
+    ) {
+      invalidQuestSave(
+        "replay coverage marker does not match available evidence.",
+      );
+    }
+    const quest: PortableQuestSave = {
+      version: 5,
+      snapshot,
+      records,
+      replayCoverage: complete ? "complete" : "legacy-incomplete",
+      npcLifecycleCoverage,
+      definitionSnapshots,
+      replayEvidence,
+    };
+    if (version === 1 || deriveMissingMemoryNotes) {
+      records.memoryNotes = parseQuestMemoryNotes(
+        replayedMemoryNotes,
+        references,
+      );
+    }
+    if (records.events.length === 0) {
+      const initial = createQuestSessionState({
+        sessionId: session.id,
+        catalog: effectiveDefinition.questCatalog ?? {
+          version: 1,
+          revision: 1,
+          quests: [],
+        },
+        context: createQuestRuntimeContext({
+          sessionId: session.id,
+          sequence: 0,
+          turnCount: 0,
+          game: effectiveDefinition,
+          state: session.state,
+        }),
+      });
+      if (canonicalJson(initial) !== canonicalJson(snapshot)) {
+        invalidQuestSave("empty ledger has non-initial quest progress.");
+      }
+    } else if (complete) {
+      const first = sortedEvidence[0];
+      if (!first || first.version !== 2 || first.firstSequence !== 1) {
+        invalidQuestSave("complete replay does not start from the first run.");
+      }
+      const initial = createQuestSessionState({
+        sessionId: session.id,
+        catalog: effectiveDefinition.questCatalog ?? {
+          version: 1,
+          revision: 1,
+          quests: [],
+        },
+        context: createQuestRuntimeContext({
+          sessionId: session.id,
+          sequence: 0,
+          turnCount: 0,
+          game: first.definitionSnapshot,
+          state: first.actionState,
+        }),
+      });
+      if (canonicalJson(first.beforeSnapshot) !== canonicalJson(initial)) {
+        invalidQuestSave(
+          "complete replay does not start from the canonical initial quest state.",
+        );
+      }
+      const replayedSnapshot = replayedByLastSequence.get(
+        snapshot.lastSequence,
+      );
+      if (canonicalJson(replayedSnapshot ?? null) !== canonicalJson(snapshot)) {
+        invalidQuestSave(
+          "complete replay does not reconstruct the final quest snapshot.",
+        );
+      }
+      const replayedState = replayedStateByLastSequence.get(
+        snapshot.lastSequence,
+      );
+      if (
+        replayedState === undefined ||
+        canonicalJson(replayedState) !== canonicalJson(session.state)
+      ) {
+        invalidQuestSave(
+          "complete replay does not reconstruct the final session state.",
+        );
+      }
+    }
+    return quest;
+  } catch (error) {
+    if (error instanceof ImportError) throw error;
+    invalidQuestSave(
+      error instanceof Error ? error.message : "quest data is invalid.",
+    );
+  }
+}
+
 function collectBundleProblems(raw: unknown): string[] {
   const problems: string[] = [];
   if (!isObject(raw)) return ["File bukan JSON object."];
@@ -1574,7 +3602,9 @@ function collectBundleProblems(raw: unknown): string[] {
     problems.push("Field format tidak dikenal.");
   if (
     raw.version !== EXPORT_VERSION &&
-    raw.version !== EXPORT_VERSION_WITH_LORE
+    raw.version !== EXPORT_VERSION_WITH_LORE &&
+    raw.version !== EXPORT_VERSION_WITH_QUEST &&
+    raw.version !== EXPORT_VERSION_WITH_WORLD_EVENTS
   ) {
     problems.push(
       `Versi format tidak didukung (ditemukan ${String(raw.version)}).`,
@@ -1584,15 +3614,56 @@ function collectBundleProblems(raw: unknown): string[] {
   const version = raw.version;
   const gameRefs =
     isObject(game) && Array.isArray(game.lorebookRefs) ? game.lorebookRefs : [];
+  const sessionDefinition =
+    isObject(session) && isObject(session.definitionSnapshot)
+      ? session.definitionSnapshot
+      : undefined;
+  const hasQuestCatalog =
+    (isObject(game) && game.questCatalog !== undefined) ||
+    sessionDefinition?.questCatalog !== undefined;
+  const hasLegacyQuestState =
+    ["quests", "questState", "questRecords", "questEvents", "questOutbox"].some(
+      (key) => key in raw,
+    ) ||
+    (isObject(session) &&
+      ["questState", "questRecords", "questEvents", "questOutbox"].some(
+        (key) => key in session,
+      ));
   if (version === EXPORT_VERSION && "loreDependencies" in raw) {
     problems.push("v1 bundles must not contain loreDependencies.");
   }
-  if (version === EXPORT_VERSION_WITH_LORE) {
+  if (hasLegacyQuestState) {
+    problems.push("Quest state must be stored in the versioned quest section.");
+  }
+  if (version === EXPORT_VERSION_WITH_QUEST && !("quest" in raw)) {
+    problems.push("v3 bundles require a quest section.");
+  }
+  if (
+    version !== EXPORT_VERSION_WITH_QUEST &&
+    version !== EXPORT_VERSION_WITH_WORLD_EVENTS &&
+    "quest" in raw
+  ) {
+    problems.push("Only v3 and v4 bundles may contain a quest section.");
+  }
+  if (hasQuestCatalog && !("quest" in raw)) {
+    problems.push("Quest-enabled saves require a quest section.");
+  }
+  if ((version === EXPORT_VERSION_WITH_WORLD_EVENTS) !== "worldEvents" in raw) {
+    problems.push("World events require save format v4.");
+  }
+  const validateLoreDependencies =
+    version === EXPORT_VERSION_WITH_LORE ||
+    ((version === EXPORT_VERSION_WITH_QUEST ||
+      version === EXPORT_VERSION_WITH_WORLD_EVENTS) &&
+      ("loreDependencies" in raw || gameRefs.length > 0));
+  if (validateLoreDependencies) {
     if (!Array.isArray(raw.loreDependencies)) {
-      problems.push("v2 bundles require an explicit loreDependencies array.");
+      problems.push(
+        `v${String(version)} bundles require an explicit loreDependencies array.`,
+      );
     } else {
       if (raw.loreDependencies.length > MAX_LOREBOOK_REFS) {
-        problems.push("v2 loreDependencies exceeds the reference limit.");
+        problems.push("loreDependencies exceeds the reference limit.");
       }
       const dependencyKeys = new Set<string>();
       for (const [index, dependency] of raw.loreDependencies.entries()) {
@@ -1644,11 +3715,18 @@ function collectBundleProblems(raw: unknown): string[] {
         [...refs].some((key) => !dependencyKeys.has(key))
       ) {
         problems.push(
-          "v2 loreDependencies must exactly match game.lorebookRefs.",
+          `v${String(version)} loreDependencies must exactly match game.lorebookRefs.`,
         );
       }
-      if (refs.size === 0) {
-        problems.push("No-lore bundles must use save format v1.");
+      if (
+        refs.size === 0 &&
+        (version === EXPORT_VERSION_WITH_LORE || "loreDependencies" in raw)
+      ) {
+        problems.push(
+          version === EXPORT_VERSION_WITH_LORE
+            ? "No-lore bundles must use save format v1."
+            : "No-lore quest bundles must omit loreDependencies.",
+        );
       }
     }
   }
@@ -1664,7 +3742,8 @@ function collectBundleProblems(raw: unknown): string[] {
   ) {
     problems.push("v1 bundles cannot contain lore-bound session dependencies.");
   }
-  problems.push(...collectSessionDataProblems(raw));
+  const sessionProblems = collectSessionDataProblems(raw);
+  problems.push(...sessionProblems);
   return problems;
 }
 
@@ -1675,6 +3754,20 @@ function collectSessionDataProblems(raw: Record<string, unknown>): string[] {
   if (!isObject(session)) {
     problems.push("Bagian session hilang atau bukan object.");
     return problems;
+  }
+  for (const [label, value] of [
+    ["game", game],
+    ["session.definitionSnapshot", session.definitionSnapshot],
+  ] as const) {
+    if (!isObject(value) || !isObject(value.scenario)) continue;
+    if (value.scenario.seed === undefined) continue;
+    try {
+      parseStorySeed(value.scenario.seed);
+    } catch (error) {
+      problems.push(
+        `${label}.scenario.seed: ${error instanceof Error ? error.message : "tidak valid."}`,
+      );
+    }
   }
   if (!Array.isArray(messages))
     problems.push("Bagian messages hilang atau bukan array.");
@@ -1810,17 +3903,35 @@ export function validateDefinitionUpdate(
     }
   });
   checkList("NPC", oldGame.npcs, newGame.npcs, () => {});
+  if (
+    JSON.stringify(oldGame.questCatalog ?? null) !==
+    JSON.stringify(newGame.questCatalog ?? null)
+  ) {
+    errors.push(
+      "Quest catalog tidak boleh diubah karena masih ada sesi berjalan.",
+    );
+  }
 
   return errors;
 }
+
 export function createExportBundle(
   session: GameSession,
   messages: Message[],
   exportedAt: string,
   loreDependencies?: LoreDependency[],
+  questData?: unknown,
+  options: {
+    deriveMissingQuestMemoryNotes?: boolean;
+    worldEvents?: PortableWorldEvents;
+  } = {},
 ): ExportBundle {
   const game = pickGameDefinition(session.definitionSnapshot);
   const refs = game.lorebookRefs ?? [];
+  const portableQuestData = questData;
+  if (game.questCatalog !== undefined && portableQuestData === undefined) {
+    throw new ImportError(["Quest data is required to export this session."]);
+  }
   const base: Pick<
     ExportBundle,
     "format" | "exportedAt" | "game" | "session" | "messages"
@@ -1867,11 +3978,64 @@ export function createExportBundle(
       return next;
     }),
   };
+  const dependencies = structuredClone(loreDependencies ?? []);
+  if (options.worldEvents !== undefined) {
+    const normalized = normalizeValidatedSessionData(base);
+    const quest =
+      portableQuestData === undefined
+        ? undefined
+        : parsePortableQuestSave(
+            portableQuestData,
+            normalized.game,
+            normalized.session,
+            normalized.messages,
+            options.deriveMissingQuestMemoryNotes ?? false,
+            options.worldEvents,
+          );
+    const worldEvents = parsePortableWorldEvents(
+      options.worldEvents,
+      normalized.session.id,
+      normalized.messages,
+      quest?.records.events ?? [],
+      normalized.session.definitionSnapshot.items.map((item) => item.id),
+    );
+    const bundle: ExportBundle = {
+      ...base,
+      ...normalized,
+      version: EXPORT_VERSION_WITH_WORLD_EVENTS,
+      worldEvents,
+      ...(quest === undefined ? {} : { quest }),
+      ...(refs.length === 0 ? {} : { loreDependencies: dependencies }),
+    };
+    const problems = collectBundleProblems(bundle);
+    if (problems.length > 0) throw new ImportError(problems);
+    return bundle;
+  }
+  if (portableQuestData !== undefined) {
+    const normalized = normalizeValidatedSessionData(base);
+    const quest = parsePortableQuestSave(
+      portableQuestData,
+      normalized.game,
+      normalized.session,
+      normalized.messages,
+      options.deriveMissingQuestMemoryNotes ?? false,
+    );
+    const bundle: ExportBundle = {
+      ...base,
+      ...normalized,
+      version: EXPORT_VERSION_WITH_QUEST,
+      quest,
+      ...(refs.length === 0 ? {} : { loreDependencies: dependencies }),
+    };
+    const problems = collectBundleProblems(bundle);
+    if (problems.length > 0) throw new ImportError(problems);
+    return bundle;
+  }
   if (refs.length > 0) {
     const bundle: ExportBundle = {
       ...base,
       version: EXPORT_VERSION_WITH_LORE,
-      loreDependencies: structuredClone(loreDependencies ?? []),
+      loreDependencies: dependencies,
     };
     const problems = collectBundleProblems(bundle);
     if (problems.length > 0) throw new ImportError(problems);
@@ -1888,15 +4052,45 @@ export function validateExportBundle(raw: unknown): {
   session: GameSession;
   messages: Message[];
   loreDependencies?: LoreDependency[];
+  quest?: PortableQuestSave;
+  worldEvents?: PortableWorldEvents;
 } {
   const problems = collectBundleProblems(raw);
   if (problems.length > 0) throw new ImportError(problems);
   const bundle = raw as ExportBundle;
+  const normalized = normalizeValidatedSessionData(bundle);
+  const quest =
+    (bundle.version === EXPORT_VERSION_WITH_QUEST ||
+      bundle.version === EXPORT_VERSION_WITH_WORLD_EVENTS) &&
+    bundle.quest !== undefined
+      ? parsePortableQuestSave(
+          bundle.quest,
+          normalized.game,
+          normalized.session,
+          normalized.messages,
+          false,
+          bundle.version === EXPORT_VERSION_WITH_WORLD_EVENTS
+            ? bundle.worldEvents
+            : undefined,
+        )
+      : undefined;
+  const worldEvents =
+    bundle.version === EXPORT_VERSION_WITH_WORLD_EVENTS
+      ? parsePortableWorldEvents(
+          bundle.worldEvents,
+          normalized.session.id,
+          normalized.messages,
+          quest?.records.events ?? [],
+          normalized.session.definitionSnapshot.items.map((item) => item.id),
+        )
+      : undefined;
   return {
-    ...normalizeValidatedSessionData(bundle),
-    ...(bundle.version === EXPORT_VERSION_WITH_LORE
-      ? { loreDependencies: structuredClone(bundle.loreDependencies) }
-      : {}),
+    ...normalized,
+    ...(quest === undefined ? {} : { quest }),
+    ...(worldEvents === undefined ? {} : { worldEvents }),
+    ...(bundle.loreDependencies === undefined
+      ? {}
+      : { loreDependencies: structuredClone(bundle.loreDependencies) }),
   };
 }
 

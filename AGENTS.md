@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Exercise abstrack thinking
+
 ## 1. Context & Source of Truth
 - Read [README.md](README.md)  for actual setup, commands, and verification. Inspect only relevant files before changing code.
 - Read relevant sections of [prd.md](prd.md) for product requirements. The PRD describes targets, not necessarily implemented features.
@@ -19,14 +21,15 @@
 
 ## 3. Execution Strategy
 - Solve the underlying problem, not merely the literal prompt. Challenge incorrect premises when evidence warrants it.
-- Clarify only decisions that materially affect correctness or safety; otherwise proceed with reasonable, stated assumptions.
-- Identify the smallest relevant code path before implementation. Avoid broad repository exploration without a concrete need.
-- Prefer minimal, cohesive, reversible changes. Avoid unrelated refactoring and speculative abstractions.
-- Reuse existing utilities, patterns, and dependencies before creating new ones.
-- Keep code simple, explicit, readable, and consistent with repository conventions.
-- Prefer existing tooling over adding dependencies. Justify new dependencies by demonstrated need.
-- Use parallel work only for truly independent tasks; avoid orchestration overhead for small changes.
-- If an approach fails, inspect the evidence, revise the hypothesis, and retry. Do not repeat the same failed action blindly.
+
+* Clarify only decisions that materially affect correctness or safety; otherwise proceed with reasonable, stated assumptions.
+* Identify the smallest relevant code path before implementation. Avoid broad repository exploration without a concrete need.
+* Prefer minimal, cohesive, reversible changes. Avoid unrelated refactoring and speculative abstractions.
+* Reuse existing utilities, patterns, and dependencies before creating new ones.
+* Keep code simple, explicit, readable, and consistent with repository conventions.
+* Prefer existing tooling over adding dependencies. Justify new dependencies by demonstrated need.
+* Use parallel work only for truly independent tasks; avoid orchestration overhead for small changes.
+* If an approach fails, inspect the evidence, revise the hypothesis, and retry. Do not repeat the same failed action blindly.
 
 ## 4. Testing Strategy
 - Test observable behavior and requirements, not implementation details.

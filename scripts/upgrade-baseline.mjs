@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createServer } from "vite";
+import { runPhaseZeroSuite } from "./upgrade-phase-zero.mjs";
+import { narratorWireText } from "../tests/narrator-wire.mjs";
 
 const FIXTURES = [
   {
+    key: "legacy",
     path: new URL("../tests/fixtures/upgrade-legacy.json", import.meta.url),
     locations: [
       "Hearthvale",
@@ -15,6 +18,7 @@ const FIXTURES = [
     ],
   },
   {
+    key: "ragnarok",
     path: new URL("../tests/fixtures/upgrade-ragnarok.json", import.meta.url),
     locations: ["Prontera", "Morroc", "Morroc Market", "Pyramid", "Sograt"],
   },
@@ -248,20 +252,25 @@ const server = await createServer({
 const originalFetch = globalThis.fetch;
 
 try {
-  const [{ validateDefinition }, agent] = await Promise.all([
-    server.ssrLoadModule("/shared/validation.ts"),
-    server.ssrLoadModule("/server/agent.ts"),
-  ]);
+  const [{ validateDefinition }, agent, databaseApi, turnApi] =
+    await Promise.all([
+      server.ssrLoadModule("/shared/validation.ts"),
+      server.ssrLoadModule("/server/agent.ts"),
+      server.ssrLoadModule("/server/db.ts"),
+      server.ssrLoadModule("/server/turn.ts"),
+    ]);
   globalThis.fetch = async () => {
     throw new Error("Network is disabled during upgrade-baseline measurement.");
   };
 
   const results = [];
+  const fixtures = new Map();
   let fakeProviderCalls = 0;
   let measuredProviderCalls = 0;
 
   for (const fixtureSpec of FIXTURES) {
     const fixture = await loadFixture(fixtureSpec.path);
+    fixtures.set(fixtureSpec.key, fixture);
     assertFixture(fixture, fixtureSpec.locations, validateDefinition);
     const session = makeSession(fixture.definition, fixtureSpec.locations[0]);
     const fixtureSnapshot = JSON.stringify(fixture);
@@ -301,16 +310,27 @@ try {
                 fixture.definition,
                 session,
               );
+              const rawPayload = JSON.stringify({
+                narrative: "A nearby character answers carefully.",
+                effects: [],
+                choices: [
+                  { id: "choice-1", label: "Ask one more question" },
+                  { id: "choice-2", label: "Inspect the nearby clue" },
+                  { id: "choice-3", label: "Continue along the route" },
+                ],
+                world: null,
+                questProposal: null,
+              });
+              const wireText = narratorWireText(rawPayload);
+              const output = options.output
+                ? await options.output.parseCompleteOutput(
+                    { text: wireText },
+                    { response: {}, usage: {}, finishReason: "stop" },
+                  )
+                : undefined;
               return {
-                text: JSON.stringify({
-                  narrative: "A nearby character answers carefully.",
-                  effects: [],
-                  choices: [
-                    { id: "choice-1", label: "Ask one more question" },
-                    { id: "choice-2", label: "Inspect the nearby clue" },
-                    { id: "choice-3", label: "Continue along the route" },
-                  ],
-                }),
+                text: wireText,
+                ...(output ? { output } : {}),
               };
             },
           },
@@ -403,14 +423,25 @@ try {
     (WARMUP_PASSES + MEASURE_PASSES) * 20 * FIXTURES.length,
   );
   assert.equal(measuredProviderCalls, MEASURE_PASSES * 20 * FIXTURES.length);
+  const phaseZero = await runPhaseZeroSuite({
+    databaseApi,
+    turnApi,
+    fixtures,
+    providerKey: OFFLINE_PROVIDER_KEY,
+  });
   process.stdout.write(
     `${JSON.stringify(
       {
+        baselineKind: "historical_offline_context_baseline",
+        evidenceLabel:
+          "Historical/offline context-assembly baseline measured with injected deterministic generateText. Not provider evidence.",
+        providerEvidence: false,
         measurement:
           "local runNarrator input assembly with injected deterministic generateText",
         network: "disabled during measurement",
         tokenUsage: "approximate estimate only; actual billed usage unverified",
         results,
+        phaseZero,
       },
       null,
       2,

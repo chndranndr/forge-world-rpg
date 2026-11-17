@@ -471,16 +471,29 @@ export function resolveMovement(
   return { kind: "allowed", fromId, toId };
 }
 
+function isNpcDead(
+  npcId: string,
+  npcLifecycle: WorldState["npcLifecycle"],
+): boolean {
+  return (
+    npcLifecycle !== undefined &&
+    Object.hasOwn(npcLifecycle, npcId) &&
+    npcLifecycle[npcId] === "dead"
+  );
+}
+
 export function sceneParticipants(
   map: WorldMap | undefined,
   locationId: string | undefined,
   npcPresence: WorldState["npcPresence"],
   knownNpcIds: string[],
+  npcLifecycle?: WorldState["npcLifecycle"],
 ): string[] {
   if (!map) {
     const present: string[] = [];
     for (let index = knownNpcIds.length - 1; index >= 0; index -= 1) {
       const npcId = knownNpcIds[index];
+      if (isNpcDead(npcId, npcLifecycle)) continue;
       const presence = npcPresence?.[npcId];
       if (
         presence === "present" ||
@@ -493,16 +506,27 @@ export function sceneParticipants(
     return [
       PLAYER_ID,
       ...present,
-      ...knownNpcIds.filter((npcId) => !presentIds.has(npcId)),
+      ...knownNpcIds.filter((npcId) => {
+        const presence = npcPresence?.[npcId];
+        return (
+          !isNpcDead(npcId, npcLifecycle) &&
+          !presentIds.has(npcId) &&
+          presence !== "absent" &&
+          !(typeof presence === "object" && presence.present === false)
+        );
+      }),
     ];
   }
-  const known = new Set(knownNpcIds);
+  const known = new Set(
+    knownNpcIds.filter((npcId) => !isNpcDead(npcId, npcLifecycle)),
+  );
   const location = map.locations.find((entry) => entry.id === locationId);
   const scoped: string[] = [];
   for (let index = knownNpcIds.length - 1; index >= 0; index -= 1) {
     const npcId = knownNpcIds[index];
     const presence = npcPresence?.[npcId];
     if (
+      !isNpcDead(npcId, npcLifecycle) &&
       typeof presence === "object" &&
       presence.present !== false &&
       presence.locationId === locationId
@@ -511,7 +535,8 @@ export function sceneParticipants(
     }
   }
   const explicitlyPresent = knownNpcIds.filter(
-    (npcId) => npcPresence?.[npcId] === "present",
+    (npcId) =>
+      !isNpcDead(npcId, npcLifecycle) && npcPresence?.[npcId] === "present",
   );
   const mapped = (location?.npcIds ?? []).filter(
     (npcId) => known.has(npcId) && npcPresence?.[npcId] === undefined,
@@ -565,6 +590,7 @@ export function applyWorldProposal(
     destination.id,
     prior.npcPresence,
     knownNpcIds,
+    prior.npcLifecycle,
   );
   return next;
 }

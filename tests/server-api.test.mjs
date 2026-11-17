@@ -619,6 +619,7 @@ test("local API enforces origin and JSON writes, returns revisions, and restores
   const started = await fetch(
     `${base}/sessions/start`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       definition: game("api-game"),
       expectedGameRevision: gameRecord.revision,
       ai: { provider: "gemini", model: "gemini-test" },
@@ -636,6 +637,7 @@ test("local API enforces origin and JSON writes, returns revisions, and restores
   const customStart = await fetch(
     `${base}/sessions/start`,
     json("POST", {
+      requestId: crypto.randomUUID(),
       definition: game("api-custom-prompt"),
       ai: {
         provider: "gemini",

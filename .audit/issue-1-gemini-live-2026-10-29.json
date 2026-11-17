@@ -1,0 +1,42 @@
+{
+  "date": "2026-10-29",
+  "provider": "gemini",
+  "model": "gemini-3.6-flash",
+  "data": "temporary SQLite; deleted after run",
+  "authorizedNetworkRequestLimit": 2,
+  "providerRequestsSent": 2,
+  "runtimeAttemptsRecorded": 3,
+  "result": "failed",
+  "initialRevision": 1,
+  "finalRevision": 1,
+  "committedMessages": 0,
+  "attempts": [
+    {
+      "attempt": 1,
+      "mode": "structured",
+      "status": "failed",
+      "classification": "provider_incompatible"
+    },
+    {
+      "attempt": 2,
+      "mode": "legacy_fallback",
+      "status": "succeeded",
+      "finishReason": "tool-calls",
+      "inputTokens": 2340,
+      "outputTokens": 24
+    },
+    {
+      "attempt": 3,
+      "mode": "legacy_fallback",
+      "status": "failed",
+      "reason": "blocked locally before network: authorized provider request limit reached"
+    }
+  ],
+  "tool": {
+    "name": "get_npc_details",
+    "status": "failed",
+    "classification": "tool_unavailable",
+    "reason": null
+  },
+  "note": "The tool failure reason was not retained in the verification output. Provider billing is not verified."
+}

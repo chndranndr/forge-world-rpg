@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { createServer as createFixtureServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -141,6 +142,9 @@ async function withBackend(t, options = {}) {
     "OPENROUTER_API_KEY",
     "FWORLD_GEMINI_API_KEY",
     "FWORLD_OPENROUTER_API_KEY",
+    ...Object.keys(process.env).filter((name) =>
+      name.startsWith("FWORLD_AI_KEY_"),
+    ),
   ];
   const previous = Object.fromEntries(
     credentialEnvironmentNames.map((name) => [name, process.env[name]]),
@@ -164,12 +168,12 @@ async function withBackend(t, options = {}) {
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
     ref.current.close();
+    for (const name of Object.keys(process.env)) {
+      if (name.startsWith("FWORLD_AI_KEY_")) delete process.env[name];
+    }
     for (const [name, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
-    }
-    for (const name of Object.keys(process.env)) {
-      if (name.startsWith("FWORLD_AI_KEY_")) delete process.env[name];
     }
     rmSync(directory, { recursive: true, force: true });
   });
@@ -208,7 +212,7 @@ async function withBackend(t, options = {}) {
   const startSession = async (definition, profileId) => {
     const response = await fetch(
       `${base}/sessions/start`,
-      json("POST", { definition, profileId }),
+      json("POST", { requestId: crypto.randomUUID(), definition, profileId }),
     );
     const body = await response.json();
     assert.equal(
@@ -459,6 +463,112 @@ test("profile metadata and credentials are managed separately without provider c
   assert.equal(removed[0].credentialConfigured, false);
 
   assert.equal(fixture.requests.length, 0);
+});
+
+test("configured credentials are excluded from SQLite backups and migrated session exports", async (t) => {
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Backup credential fixture",
+    provider: "openrouter",
+    model: "fixture/model",
+    systemPrompt: "Fixture prompt.",
+  });
+  const secret = "synthetic-backup-credential-7c29f4";
+  assert.equal(await backend.saveKey(profile, secret), true);
+  assert.ok(readFileSync(backend.envFilePath, "utf8").includes(secret));
+
+  const legacyGame = game("credential-legacy-game");
+  const seed = new databaseApi.GameDatabase(
+    join(backend.directory, "legacy-seed.sqlite"),
+  );
+  let legacySession;
+  try {
+    legacySession = seed.startSessionForDefinition({
+      definition: legacyGame,
+      ai: { provider: "openrouter", model: "fixture/model" },
+      sessionId: "credential-legacy-session",
+    }).session.value;
+  } finally {
+    seed.close();
+  }
+  legacySession.nextSequence = 1;
+  const legacyMessage = {
+    id: "credential-legacy-message",
+    sessionId: legacySession.id,
+    turnId: "credential-legacy-turn",
+    sequence: 0,
+    role: "NARRATOR",
+    content: "The lanterns glow at the harbor.",
+    createdAt: "2026-10-01T00:00:00.000Z",
+  };
+  const transfer = await fetch(
+    `${backend.base}/migrations/legacy`,
+    backend.json("POST", {
+      games: [legacyGame],
+      sessions: [legacySession],
+      messages: [legacyMessage],
+    }),
+  );
+  assert.equal(transfer.status, 200);
+  const receiptText = await transfer.text();
+  assert.ok(!receiptText.includes(secret));
+  const receipt = JSON.parse(receiptText);
+  assert.deepEqual(receipt.counts, { games: 1, sessions: 1, messages: 1 });
+  const readback = await backend.get(
+    `/migrations/legacy/${receipt.fingerprint}/readback`,
+  );
+  assert.equal(readback.status, 200);
+  const legacyText = await readback.text();
+  const legacy = JSON.parse(legacyText);
+  assert.equal(legacy.format, "fworld-legacy-migration");
+  assert.equal(legacy.games[0].id, legacyGame.id);
+  assert.equal(legacy.sessions.length, 1);
+  assert.equal(legacy.sessions[0].id, legacySession.id);
+  assert.equal(legacy.sessions[0].ai.model, "fixture/model");
+  assert.deepEqual(legacy.messages, [legacyMessage]);
+  assert.ok(!legacyText.includes(secret));
+
+  const sessionResponse = await backend.get(`/sessions/${legacySession.id}`);
+  assert.equal(sessionResponse.status, 200);
+  const sessionText = await sessionResponse.text();
+  const session = JSON.parse(sessionText);
+  assert.equal(session.value.id, legacySession.id);
+  assert.ok(!sessionText.includes(secret));
+
+  const saveResponse = await backend.get(`/sessions/${legacySession.id}/save`);
+  assert.equal(saveResponse.status, 200);
+  const saveText = await saveResponse.text();
+  const save = JSON.parse(saveText);
+  assert.equal(save.session.id, legacySession.id);
+  assert.equal(save.session.ai.model, "fixture/model");
+  assert.deepEqual(save.messages, [legacyMessage]);
+  assert.ok(!saveText.includes(secret));
+
+  const response = await fetch(
+    `${backend.base}/backups`,
+    backend.json("POST", {}),
+  );
+  assert.equal(response.status, 201);
+  const backup = await response.json();
+  const backupPath = join(
+    backend.directory,
+    "backups",
+    `fworld-${backup.id}.sqlite`,
+  );
+  const bytes = readFileSync(backupPath);
+  assert.ok(!bytes.includes(Buffer.from(secret, "utf8")));
+  assert.ok(!bytes.includes(Buffer.from(secret, "utf16le")));
+  const backupDb = new DatabaseSync(backupPath, { readOnly: true });
+  try {
+    assert.equal(
+      backupDb
+        .prepare("SELECT id FROM ai_profiles WHERE id = ?")
+        .get(profile.id)?.id,
+      profile.id,
+    );
+  } finally {
+    backupDb.close();
+  }
 });
 
 test("credential persistence failures keep status and environment unchanged", async (t) => {
@@ -903,6 +1013,7 @@ test("start, manual session AI, and connection test routes require explicit cust
   const ambiguousStart = await fetch(
     `${backend.base}/sessions/start`,
     backend.json("POST", {
+      requestId: crypto.randomUUID(),
       definition: game("ambiguous-game"),
       ai: { provider: "gemini", model: "gemini-test" },
       profileId: profile.id,
@@ -911,12 +1022,16 @@ test("start, manual session AI, and connection test routes require explicit cust
   assert.equal(ambiguousStart.status, 400);
   const missingStart = await fetch(
     `${backend.base}/sessions/start`,
-    backend.json("POST", { definition: game("missing-source-game") }),
+    backend.json("POST", {
+      requestId: crypto.randomUUID(),
+      definition: game("missing-source-game"),
+    }),
   );
   assert.equal(missingStart.status, 400);
   const legacyCustomStart = await fetch(
     `${backend.base}/sessions/start`,
     backend.json("POST", {
+      requestId: crypto.randomUUID(),
       definition: game("legacy-custom-game"),
       ai: { provider: "custom", model: "fixture-model" },
     }),
@@ -1144,4 +1259,440 @@ test("reasoning setting creates a missing backend env file", async (t) => {
     "FWORLD_AI_REASONING=off",
   );
   assert.equal(process.env.FWORLD_AI_REASONING, "off");
+});
+
+function seedCompletion(overrides = {}) {
+  return completion(
+    JSON.stringify({
+      title: "Kurir Pelabuhan Laros",
+      description: "Paket yang tidak pernah sampai.",
+      genre: "drama",
+      tone: "melankolis",
+      setting: "Pelabuhan Laros dengan dermaga basah dan gudang tua.",
+      worldRules: "Surat tanpa cap guild tidak boleh melewati dermaga.",
+      openingHook: "Paket itu masih di tanganmu saat air pasang naik.",
+      player: { name: "Ari", role: "kurir", goal: "Mengantar paket" },
+      characters: [
+        {
+          name: "Mira",
+          role: "pemilik kedai",
+          description: "Tahu lebih banyak dari yang ia akui.",
+          personality: ["waspada"],
+          goal: "Melindungi kedainya",
+        },
+      ],
+      goals: ["Antar paket ke gudang tua"],
+      milestones: ["Paket sampai"],
+      tensions: ["Guild pelayaran menutup dermaga saat air pasang."],
+      ...overrides,
+    }),
+  );
+}
+
+test("world seed generation resolves a server profile without persisting a game", async (t) => {
+  const fixture = startFixture(() => ({ body: seedCompletion() }));
+  t.after(() => fixture.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Seed custom",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: "Seed prompt.",
+    baseURL: `${fixture.origin()}/v1`,
+  });
+  await backend.saveKey(profile, "seed-key");
+
+  const response = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", {
+      premise: "Kurir menemukan paket yang tidak pernah sampai.",
+      guidance: "Tanpa sihir.",
+      mode: "guided",
+      profileId: profile.id,
+    }),
+  );
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.candidate.title, "Kurir Pelabuhan Laros");
+  assert.equal(body.candidate.player.name, "Ari");
+  assert.equal(body.candidate.characters.length, 1);
+  assert.equal(
+    body.candidate.worldRules,
+    "Surat tanpa cap guild tidak boleh melewati dermaga.",
+  );
+  assert.deepEqual(body.seed, {
+    version: 1,
+    mode: "guided",
+    premise: "Kurir menemukan paket yang tidak pernah sampai.",
+    guidance: "Tanpa sihir.",
+    goals: ["Antar paket ke gudang tua"],
+    milestones: ["Paket sampai"],
+    tensions: ["Guild pelayaran menutup dermaga saat air pasang."],
+  });
+
+  assert.equal(fixture.requests.length, 1);
+  const upstream = fixture.requests[0];
+  assert.equal(upstream.headers.authorization, "Bearer seed-key");
+  const prompt = JSON.stringify(upstream.body.messages);
+  assert.match(prompt, /Kurir menemukan paket yang tidak pernah sampai/);
+  assert.match(prompt, /Tanpa sihir/);
+  assert.doesNotMatch(JSON.stringify(upstream.body), /seed-key/);
+  const inspect = new DatabaseSync(backend.ref.path, { readOnly: true });
+  try {
+    const attempts = inspect
+      .prepare("SELECT * FROM ai_requests WHERE kind = 'world_seed'")
+      .all();
+    assert.equal(attempts.length, 1);
+    const [attempt] = attempts;
+    assert.ok(attempt);
+    assert.equal(attempt.session_id, null);
+    assert.equal(attempt.request_id, null);
+    assert.equal(attempt.attempt, 1);
+    assert.equal(attempt.provider, "custom");
+    assert.equal(attempt.model, "fixture-model");
+    assert.equal(attempt.status, "succeeded");
+    assert.equal(attempt.input_tokens, 5);
+    assert.equal(attempt.output_tokens, 5);
+    assert.equal(attempt.total_tokens, 10);
+    assert.ok(Number.isSafeInteger(attempt.latency_ms));
+    assert.ok(attempt.latency_ms >= 0);
+    assert.deepEqual(
+      Object.keys(attempt).sort(),
+      [
+        "id",
+        "session_id",
+        "request_id",
+        "kind",
+        "attempt",
+        "provider",
+        "model",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "cached_input_tokens",
+        "reasoning_tokens",
+        "status",
+        "latency_ms",
+        "finish_reason",
+        "created_at",
+        "updated_at",
+      ].sort(),
+    );
+    assert.doesNotMatch(
+      JSON.stringify(attempt),
+      /Kurir|Seed prompt|seed-key|Premis yang sah/i,
+    );
+  } finally {
+    inspect.close();
+  }
+
+  // Generation never creates a game or session.
+  assert.deepEqual(await (await backend.get("/games")).json(), []);
+
+  // A premise-only candidate maps to an ordinary playable draft.
+  const draftsApi = await vite.ssrLoadModule("/src/world-drafts.ts");
+  const definition = draftsApi.buildSeededDraft(body.candidate, body.seed, {
+    id: "seeded-premise-game",
+    updatedAt: "2026-10-29T00:00:00.000Z",
+  });
+  const started = await fetch(
+    `${backend.base}/sessions/start`,
+    backend.json("POST", {
+      requestId: crypto.randomUUID(),
+      definition,
+      profileId: profile.id,
+    }),
+  );
+  const startedBody = await started.json();
+  assert.equal(started.status, 201, JSON.stringify(startedBody));
+  const snapshot = backend.database.getSession(
+    startedBody.session.value.id,
+  ).definitionSnapshot;
+  assert.deepEqual(snapshot.scenario.seed, body.seed);
+  assert.deepEqual(
+    snapshot.npcs.map((npc) => npc.id),
+    ["npc-1"],
+  );
+  assert.equal(snapshot.player.name, "Ari");
+});
+
+test("world seed requests reject unsafe or ambiguous input before any provider call", async (t) => {
+  const fixture = startFixture(() => ({ body: seedCompletion() }));
+  t.after(() => fixture.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Seed guard",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: "Seed prompt.",
+    baseURL: `${fixture.origin()}/v1`,
+  });
+  await backend.saveKey(profile, "guard-key");
+  const keyless = await backend.createProfile({
+    name: "Seed gemini keyless",
+    provider: "gemini",
+    model: "gemini-test",
+    systemPrompt: narratorPrompt.DEFAULT_NARRATOR_SYSTEM_PROMPT,
+  });
+
+  const base = { premise: "Premis.", mode: "guided", profileId: profile.id };
+  const reject = async (extra, expected) => {
+    const payload = { ...base, ...extra };
+    const response = await fetch(
+      `${backend.base}/ai/world-seed`,
+      backend.json("POST", payload),
+    );
+    assert.equal(
+      response.status,
+      expected,
+      `expected ${expected} for ${JSON.stringify(payload)}`,
+    );
+  };
+
+  await reject({ apiKey: "x" }, 400);
+  await reject({ baseURL: "http://127.0.0.1:1/v1" }, 400);
+  await reject({ mode: "railroad" }, 400);
+  await reject({ premise: "" }, 400);
+  await reject({ profileId: "missing-profile" }, 404);
+  await reject({ profileId: keyless.id }, 503);
+  await reject({ provider: "gemini", model: "gemini-test" }, 400);
+  await reject(
+    { profileId: undefined, provider: "custom", model: "fixture-model" },
+    400,
+  );
+  const noSource = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", { premise: "Premis.", mode: "guided" }),
+  );
+  assert.equal(noSource.status, 400);
+  assert.equal(fixture.requests.length, 0);
+  assert.deepEqual(await (await backend.get("/games")).json(), []);
+});
+
+test("emergent seed mode keeps provider goals out of the persisted world", async (t) => {
+  const fixture = startFixture(() => ({ body: seedCompletion() }));
+  t.after(() => fixture.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Seed emergent",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: "Seed prompt.",
+    baseURL: `${fixture.origin()}/v1`,
+  });
+  await backend.saveKey(profile, "emergent-key");
+
+  const response = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", {
+      premise: "Kota pelabuhan yang tidak punya alur.",
+      mode: "emergent",
+      profileId: profile.id,
+    }),
+  );
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.seed.mode, "emergent");
+  assert.deepEqual(body.seed.goals, []);
+  assert.deepEqual(body.seed.milestones, []);
+  assert.deepEqual(body.candidate.goals, []);
+  assert.deepEqual(body.candidate.milestones, []);
+  // Tensions are pressures, not planned plot, so every mode keeps them.
+  assert.deepEqual(body.seed.tensions, [
+    "Guild pelayaran menutup dermaga saat air pasang.",
+  ]);
+  assert.deepEqual(body.candidate.tensions, body.seed.tensions);
+});
+
+test("invalid seed output stays isolated from stored state", async (t) => {
+  const invalid = startFixture(() => ({ body: completion("bukan json") }));
+  t.after(() => invalid.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Seed invalid",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: "Seed prompt.",
+    baseURL: `${invalid.origin()}/v1`,
+  });
+  await backend.saveKey(profile, "invalid-key");
+
+  const malformed = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", {
+      premise: "Premis yang sah.",
+      mode: "guided",
+      profileId: profile.id,
+    }),
+  );
+  assert.equal(malformed.status, 502);
+  assert.equal((await malformed.json()).code, "AI_RESPONSE_INVALID");
+
+  const tooManyCharacters = startFixture(() => ({
+    body: seedCompletion({
+      characters: [1, 2, 3, 4, 5].map((index) => ({
+        name: `Tokoh ${index}`,
+        personality: [],
+      })),
+    }),
+  }));
+  t.after(() => tooManyCharacters.close());
+  await new Promise((resolve) =>
+    tooManyCharacters.server.once("listening", resolve),
+  );
+  const moved = await fetch(
+    `${backend.base}/ai/profiles/${profile.id}`,
+    backend.json("PUT", {
+      expectedRevision: profile.revision,
+      name: "Seed invalid",
+      provider: "custom",
+      model: "fixture-model",
+      systemPrompt: "Seed prompt.",
+      baseURL: `${tooManyCharacters.origin()}/v1`,
+    }),
+  );
+  assert.equal(moved.status, 200);
+  const movedProfile = await moved.json();
+  assert.equal(await backend.saveKey(movedProfile, "invalid-key-2"), true);
+
+  const overflow = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", {
+      premise: "Premis yang sah.",
+      mode: "guided",
+      profileId: profile.id,
+    }),
+  );
+  assert.equal(overflow.status, 502);
+  assert.equal((await overflow.json()).code, "AI_RESPONSE_INVALID");
+  const providerError = startFixture(() => ({
+    status: 503,
+    body: { error: { message: "provider error body must not persist" } },
+  }));
+  t.after(() => providerError.close());
+  await new Promise((resolve) =>
+    providerError.server.once("listening", resolve),
+  );
+  const unavailableProfile = await backend.createProfile({
+    name: "Seed provider error",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: "Seed prompt.",
+    baseURL: `${providerError.origin()}/v1`,
+  });
+  await backend.saveKey(unavailableProfile, "provider-error-key");
+  const unavailable = await fetch(
+    `${backend.base}/ai/world-seed`,
+    backend.json("POST", {
+      premise: "Premis yang sah.",
+      mode: "guided",
+      profileId: unavailableProfile.id,
+    }),
+  );
+  assert.equal(unavailable.status, 502);
+  assert.equal((await unavailable.json()).code, "AI_PROVIDER_ERROR");
+  assert.equal(providerError.requests.length, 1);
+
+  const inspect = new DatabaseSync(backend.ref.path, { readOnly: true });
+  try {
+    const attempts = inspect
+      .prepare(
+        "SELECT * FROM ai_requests WHERE kind = 'world_seed' ORDER BY rowid",
+      )
+      .all();
+    assert.deepEqual(
+      attempts.map(({ status, input_tokens, output_tokens, total_tokens }) => [
+        status,
+        input_tokens,
+        output_tokens,
+        total_tokens,
+      ]),
+      [
+        ["failed", 5, 5, 10],
+        ["failed", 5, 5, 10],
+        ["unknown", null, null, null],
+      ],
+    );
+    assert.doesNotMatch(
+      JSON.stringify(attempts),
+      /Premis yang sah|invalid-key|provider-error-key|provider error body|Tokoh 1/i,
+    );
+  } finally {
+    inspect.close();
+  }
+  assert.deepEqual(await (await backend.get("/games")).json(), []);
+});
+
+test("started sessions keep the generator seed in their immutable snapshot", async (t) => {
+  const fixture = startFixture(() => ({ body: seedCompletion() }));
+  t.after(() => fixture.close());
+  const backend = await withBackend(t);
+  const profile = await backend.createProfile({
+    name: "Seed snapshot",
+    provider: "custom",
+    model: "fixture-model",
+    systemPrompt: "Seed prompt.",
+    baseURL: `${fixture.origin()}/v1`,
+  });
+  const secret = "synthetic-export-secret-7f4b9c2e-not-a-real-credential";
+  assert.equal(await backend.saveKey(profile, secret), true);
+  assert.ok(readFileSync(backend.envFilePath, "utf8").includes(secret));
+
+  const seed = {
+    version: 1,
+    mode: "directed",
+    premise: "Kurir di pelabuhan.",
+    guidance: "Nada melankolis.",
+    goals: ["Antar paket"],
+    milestones: ["Paket sampai"],
+  };
+  const definition = {
+    ...game("seed-snapshot-game"),
+    scenario: {
+      setting: "Pelabuhan Laros.",
+      startingSituation: "Paket itu masih di tanganmu.",
+      seed,
+    },
+  };
+  const session = await backend.startSession(definition, profile.id);
+  const snapshot = backend.database.getSession(session.id).definitionSnapshot;
+  assert.deepEqual(snapshot.scenario.seed, seed);
+
+  const saveResponse = await backend.get(`/sessions/${session.id}/save`);
+  assert.equal(saveResponse.status, 200);
+  const saveText = await saveResponse.text();
+  assert.equal(saveText.includes(secret), false);
+  const save = JSON.parse(saveText);
+  assert.deepEqual(save.game.scenario.seed, seed);
+  assert.deepEqual(save.session.definitionSnapshot.scenario.seed, seed);
+  assert.equal(save.session.ai.provider, "custom");
+  assert.equal(save.session.ai.model, "fixture-model");
+
+  const templateResponse = await backend.get(
+    "/games/seed-snapshot-game/template",
+  );
+  assert.equal(templateResponse.status, 200);
+  const templateText = await templateResponse.text();
+  assert.equal(templateText.includes(secret), false);
+  const template = JSON.parse(templateText);
+  assert.deepEqual(template.game.scenario.seed, seed);
+
+  const edited = await fetch(
+    `${backend.base}/games/seed-snapshot-game`,
+    backend.json("PUT", {
+      expectedRevision: 1,
+      definition: {
+        ...definition,
+        scenario: {
+          ...definition.scenario,
+          seed: { ...seed, premise: "Premis baru." },
+        },
+      },
+    }),
+  );
+  assert.equal(edited.status, 200, JSON.stringify(await edited.clone().json()));
+  const after = backend.database.getSession(session.id).definitionSnapshot;
+  assert.deepEqual(after.scenario.seed, seed);
+  const saved = await (await backend.get("/games/seed-snapshot-game")).json();
+  assert.equal(saved.value.scenario.seed.premise, "Premis baru.");
 });

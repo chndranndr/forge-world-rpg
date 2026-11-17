@@ -1,0 +1,158 @@
+{
+  "status": "NOT VERIFIED",
+  "providers": [
+    {
+      "provider": "gemini",
+      "model": "gemini-2.5-flash",
+      "status": "NOT VERIFIED",
+      "steps": [
+        {
+          "name": "session-start",
+          "status": "succeeded"
+        },
+        {
+          "name": "session-start-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-readback",
+          "status": "failed"
+        },
+        {
+          "name": "opening-usage",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-usage",
+          "status": "succeeded"
+        }
+      ],
+      "usage": {
+        "opening": {
+          "requests": 1,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "inputTokens": 1321,
+          "outputTokens": 247,
+          "totalTokens": 1568,
+          "cachedInputTokens": null,
+          "reasoningTokens": null,
+          "unknownUsageRequests": 0,
+          "latencyMs": 2773
+        },
+        "movement": {
+          "requests": 1,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "inputTokens": 2757,
+          "outputTokens": 145,
+          "totalTokens": 2902,
+          "cachedInputTokens": null,
+          "reasoningTokens": null,
+          "unknownUsageRequests": 0,
+          "latencyMs": 2074
+        }
+      },
+      "elapsedMs": 5371,
+      "error": {
+        "code": "MOVEMENT_READBACK_MISMATCH",
+        "message": "The player-world readback did not show Morroc and its local guard participant."
+      }
+    },
+    {
+      "provider": "openrouter",
+      "model": "google/gemini-3.8-flash",
+      "status": "VERIFIED",
+      "steps": [
+        {
+          "name": "session-start",
+          "status": "succeeded"
+        },
+        {
+          "name": "session-start-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-readback",
+          "status": "succeeded"
+        },
+        {
+          "name": "opening-usage",
+          "status": "succeeded"
+        },
+        {
+          "name": "movement-usage",
+          "status": "succeeded"
+        }
+      ],
+      "usage": {
+        "opening": {
+          "requests": 1,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "inputTokens": 1322,
+          "outputTokens": 356,
+          "totalTokens": 1678,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "unknownUsageRequests": 0,
+          "latencyMs": 4909
+        },
+        "movement": {
+          "requests": 1,
+          "statuses": {
+            "running": 0,
+            "succeeded": 1,
+            "failed": 0,
+            "unknown": 0
+          },
+          "inputTokens": 2887,
+          "outputTokens": 330,
+          "totalTokens": 3217,
+          "cachedInputTokens": 0,
+          "reasoningTokens": 0,
+          "unknownUsageRequests": 0,
+          "latencyMs": 4763
+        }
+      },
+      "elapsedMs": 10224,
+      "error": null
+    }
+  ]
+}

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createServer } from "vite";
-
+import { narratorWireText } from "./narrator-wire.mjs";
 const providerKey = "lorebook-evolving-offline-key";
 let vite;
 let databaseApi;
@@ -43,7 +43,10 @@ function openRouterResponse(content, id) {
       choices: [
         {
           index: 0,
-          message: { role: "assistant", content: JSON.stringify(content) },
+          message: {
+            role: "assistant",
+            content: narratorWireText(JSON.stringify(content)),
+          },
           finish_reason: "stop",
         },
       ],

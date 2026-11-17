@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import type {
   CheckRecord,
   ContextTelemetry,
@@ -13,6 +15,8 @@ import type { EffectContext } from "../../shared/engine.js";
 import { sceneParticipants } from "../../shared/world.js";
 import type { MovementCandidate } from "../../shared/world.js";
 import { normalizeNarratorSystemPrompt } from "../../shared/narrator-prompt.js";
+import { NarratorResponseSchema } from "../../shared/narrator-response.js";
+import { storySeedContext } from "../../shared/story-seed.js";
 
 export type NarratorRunKind = "turn" | "opening" | "choices";
 
@@ -148,17 +152,17 @@ export function narratorParticipants(
 ): string[] {
   const { definitionSnapshot: definition, state } = session;
   const knownNpcIds = definition.npcs.map((npc) => npc.id);
-  const known = new Set(knownNpcIds);
+  const participants = sceneParticipants(
+    worldMap,
+    locationId,
+    state.world.npcPresence,
+    knownNpcIds,
+    state.world.npcLifecycle,
+  );
+  const available = new Set(participants);
   const ids = worldMap
-    ? sceneParticipants(
-        worldMap,
-        locationId,
-        state.world.npcPresence,
-        knownNpcIds,
-      )
-    : state.world.activeCharacters.filter(
-        (id) => id === "player" || known.has(id),
-      );
+    ? participants
+    : state.world.activeCharacters.filter((id) => available.has(id));
   return [...new Set(["player", ...ids])].slice(0, 7);
 }
 
@@ -353,10 +357,8 @@ const EMPTY_DISCOVERY_HANDLES: ReadonlyMap<string, string> = new Map<
 
 const REGISTER_ITEM_INSTRUCTIONS = [
   "Dynamic items: REGISTER_ITEM creates one session-local item definition and immediately grants quantity copies to the player inventory. Its effects are stored now and validated only when the player uses the item, so registration itself changes no stat, resource, fact, or flag.",
-  'Payload: {"type":"REGISTER_ITEM","id":"item-<slug>","name":"...","description":"...","stackable":false,"maxStack":3,"consumable":true,"effects":[],"tags":["dokumen"],"quantity":1}.',
-  "Required fields: type, id, name, stackable, consumable, effects, tags, quantity. Optional fields: description and maxStack. effects and tags must be arrays and may be empty; quantity and maxStack are integers of at least 1. Effects use the existing effect shapes only; never invent an effect type.",
   "Generate a fresh unused lowercase ASCII id from the name as a slug prefixed with item- (for example item-surat-rekomendasi, at most 128 characters) and add a numeric suffix on conflict. Never reuse an id already used by the player, game, stat, resource, relationship, NPC, relationship party, location, or item.",
-  "Register an item only when the story has just established that the player receives something whose exact id is not in the session snapshot. If the snapshot already contains that id, use ADD_ITEM with that id instead of a second definition; a duplicate name is rejected and the error names the existing id. Do not nest REGISTER_ITEM or REGISTER_NPC inside effects.",
+  "Register an item only when the story has just established that the player receives something whose exact id is not in the session snapshot. If the snapshot already contains that id, use ADD_ITEM with that id instead of a second definition; a duplicate name is rejected and the error names the existing id. Use only the effect shapes the response contract defines, and never nest REGISTER_ITEM or REGISTER_NPC inside effects.",
   "Description, tags, and effects must describe properties already established by the story, never arbitrary rewards. Every effect target must already exist in the snapshot or current context: stats, resources, relationships, NPCs, inventory items, declared flags, and lore ids shown as discovery candidates or already discovered.",
 ].join("\n");
 
@@ -364,17 +366,38 @@ const NPC_REENCOUNTER_INSTRUCTIONS = [
   "Off-scene NPCs: knownNpcIdentities, when present, lists only the id and name of characters the player met earlier who are currently outside this scene. A name in that list does not put the character in the scene and does not make the character nearby, watching, or reachable; never place that character in the current scene from a mention alone, and never reveal or infer their location, private knowledge, relationships, or other details that are not in this context. get_npc_details still answers only for the server-selected interlocutor.",
   'Only when the current story itself establishes that one listed character actually joins the scene the player is in, emit {"type":"NPC_PRESENCE","npcId":"<id>","present":true} with an exact listed id. Leave the effect out for a character who is merely mentioned, remembered, contacted remotely, or already in activeCharacters.',
   "If the most recent narration of this scene already places one listed character here, emit that effect once in this turn so the saved scene matches the story, even when the player's action does not mention them again.",
+  "NPC life and scene presence are separate. Record an actual death or return with NPC_LIFECYCLE_CHANGE, a known npcId, and transition ALIVE_TO_DEAD or DEAD_TO_ALIVE. Absence, a mention, or prose alone never changes life state. A dead NPC cannot be present, an interlocutor, or a relationship or check target until explicitly returned alive.",
 ].join("\n");
 
-const EFFECT_CONTRACT_INSTRUCTIONS = [
-  'Effect contract: operation must be exactly "ADD", "SUBTRACT", or "SET" in uppercase. Every target must be an existing id from this context, never a display name or a translation: RELATIONSHIP_CHANGE target must be one of the ids in game.relationshipCatalog and npcId names the affected character, attributes use the game attribute ids, and NPC effects use npc ids. game.relationshipCatalog lists the relationship ids and names regardless of the selected NPC, while state.relationships only adds the values of the current interlocutor and is empty when no NPC is the interlocutor.',
-  'Effect keys (each effect also needs "type"; "?" marks optional): ATTRIBUTE_CHANGE/RESOURCE_CHANGE: target, operation, value; RELATIONSHIP_CHANGE: npcId, target, operation, value; ADD_ITEM/REMOVE_ITEM: target, quantity; ADD_FACT: text, visibility?, knownBy?, revealableTo?; REMOVE_FACT: target; DISCOVER_LORE: loreId; REVEAL_FACT: factId, npcId; SET_FLAG: target, value; NPC_PRESENCE: npcId, present; REGISTER_NPC: id, name, personality, goals, description?, role?; REGISTER_ITEM: its own fields below. Extra keys are rejected.',
-].join("\n");
+const RESPONSE_SHAPE_INSTRUCTIONS =
+  "Return zero to three choices in every response, never more than three. Choices are optional; an empty array is valid. Effect keys must match only the fields defined for their effect type; never add extra keys. When an effect has an operation field, operation must be exactly ADD, SUBTRACT, or SET. ADD_FACT: text must be non-empty; optional visibility, knownBy, and revealableTo fields must follow the response contract.";
+
+const NARRATOR_RESPONSE_CONTRACT = JSON.stringify(
+  z.toJSONSchema(NarratorResponseSchema, { io: "input" }),
+);
+
+const OPENING_RUN_INSTRUCTIONS =
+  "Opening runs must not propose world, effects, or checks.";
+
+const CHOICES_RUN_INSTRUCTIONS =
+  "Choices runs must not change state. They may include 0–3 distinct actionable suggestions; do not force any fixed count. Keep the choices narrative to one short sentence.";
+
+const QUEST_OFFER_INSTRUCTIONS =
+  'Set questProposal to "requested" only when this turn clearly establishes a new quest offer from the server-selected NPC, or a player-origin offer when no NPC interlocutor is selected; otherwise null. Never write quest text. A separate step writes the quest from player-visible information only.';
+
+const EFFECT_CONTRACT_INSTRUCTIONS =
+  "Effect contract: every target must be an existing id from this context, never a display name or a translation: RELATIONSHIP_CHANGE target must be one of the ids in game.relationshipCatalog and npcId names the affected character, attributes use the game attribute ids, and NPC effects use npc ids. game.relationshipCatalog lists the relationship ids and names regardless of the selected NPC, while state.relationships only adds the values of the current interlocutor and is empty when no NPC is the interlocutor.";
 
 function effectiveNarratorSystem(input: NarratorContextInput): string {
   const stored = normalizeNarratorSystemPrompt(input.session.ai.systemPrompt);
-  if (input.kind !== "turn") return stored;
-  return `${stored}\n\n${EFFECT_CONTRACT_INSTRUCTIONS}\n\n${REGISTER_ITEM_INSTRUCTIONS}\n\n${NPC_REENCOUNTER_INSTRUCTIONS}`;
+  const common = `${stored}\n\nReturn one JSON object following this response contract. Continue to obey all semantic, tool, and privacy rules.\n${NARRATOR_RESPONSE_CONTRACT}\n\n${RESPONSE_SHAPE_INSTRUCTIONS}`;
+  if (input.kind === "opening") {
+    return `${common}\n\n${OPENING_RUN_INSTRUCTIONS}`;
+  }
+  if (input.kind === "choices") {
+    return `${common}\n\n${CHOICES_RUN_INSTRUCTIONS}`;
+  }
+  return `${common}\n\n${EFFECT_CONTRACT_INSTRUCTIONS}\n\n${REGISTER_ITEM_INSTRUCTIONS}\n\n${NPC_REENCOUNTER_INSTRUCTIONS}\n\n${QUEST_OFFER_INSTRUCTIONS}`;
 }
 
 export function buildNarratorContext(
@@ -593,6 +616,9 @@ export function buildNarratorContext(
             ),
           }),
       ...(narrativeGuidance === undefined ? {} : { narrativeGuidance }),
+      ...(definition.scenario.seed === undefined
+        ? {}
+        : { storySeed: storySeedContext(definition.scenario.seed) }),
     },
     player: {
       name: definition.player.name,
@@ -651,6 +677,15 @@ export function buildNarratorContext(
         flags: selectedWorldFlags,
         discoveredLoreIds: selectedDiscoveredLoreIds,
         npcPresence: selectedNpcPresence,
+        ...(principalNpcId
+          ? {}
+          : {
+              npcLifecycle: Object.fromEntries(
+                Object.entries(state.world.npcLifecycle ?? {})
+                  .filter(([id]) => id in (state.world.npcPresence ?? {}))
+                  .slice(0, 64),
+              ),
+            }),
         movement: movementContext(input.movement),
       },
     },
