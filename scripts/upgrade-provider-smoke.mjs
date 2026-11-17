@@ -52,6 +52,10 @@ export function runDiagnostics(run, telemetry) {
     ["parameters_json_schema", /\bparametersJsonSchema\b/i],
     ["response_schema", /\bresponse[_ ]?schema\b/i],
     ["json_schema", /\bjson[_ ]schema\b/i],
+    [
+      "schema_complexity",
+      /specified schema produces a constraint that has too many states/i,
+    ],
     ["model_routing", /\b(model|routing|route|provider)\b/i],
     [
       "credential",

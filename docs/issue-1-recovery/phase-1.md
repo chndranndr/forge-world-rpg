@@ -40,4 +40,11 @@ Separate generation for player-visible proposals remains an unresolved privacy d
 
 SQLite `SCHEMA_VERSION` is now `13` (`ai_requests` adds `phase`, `output_mode`, `schema_error_category`, `tool_error_category`, and `run_outcome` alongside `context_telemetry.trace_json`). Default Gemini model switched to `gemini-4-hydrogen`; see [Phase 0 inventory](phase-0.md#schema-save-migration-rollback-and-adapter-inventory-0-t3).
 
-Wave 1 offline verification passed (`npm.cmd run doctor` `432/432`, `npm.cmd run eval`, `graphify update .`). Wave 2 live smoke (`.audit/phase1-live-smoke-2026-11-17.json`) returned `NOT VERIFIED`: Gemini `gemini-4-hydrogen` `opening` failed HTTP 503 `UNAVAILABLE` (`latencyMs: 838`, `unknownUsageRequests: 1`); OpenRouter `google/gemini-3.8-flash` `opening` succeeded (`structured`, `3642/217/3859` tokens, `latencyMs: 3487`) and `movement` failed HTTP 400 (`AI_APICallError`, `latencyMs: 1122`, `unknownUsageRequests: 1`). Remaining offline caveats: `choices` phase still exposes read tools for existing tests, and `boundedToolDetail` throws when >4,000 chars.
+Wave 1 offline verification passed (`npm.cmd run doctor` `432/432`, `npm.cmd run eval`, `graphify update .`).
+
+Post-Wave-2 Point 1 fix (`server/agent/runtime.ts` `primaryErrorDetail()` + cross-provider `too many states` schema-complexity detection, `server/turn.ts` 4,000-char scrubbed `responseBody` retention, `scripts/upgrade-provider-smoke.mjs` `schema_complexity` category, `tests/agent-framework.test.mjs` regression test) resolved the OpenRouter `google/gemini-3.8-flash` `movement` HTTP 400 failure. Re-running `upgrade-provider-smoke.mjs` once (`.audit/phase1-live-smoke-2026-11-17.json`) gave:
+
+- **OpenRouter (`google/gemini-3.8-flash`)**: **`VERIFIED`** (all 8 steps passed in `9806ms`): `opening` (`structured`, `3642/212/3854` tokens, `2314` cached input tokens, `latencyMs: 3378`, `runOutcome: "accepted"`) and `movement` (`requests: 2`, `structured -> legacy_fallback` on `provider_incompatible`, `5062/330/5392` tokens, `latencyMs: 5739`, `runOutcome: "accepted"`), reaching `loc:morroc` with `npc:morroc_guard`.
+- **Direct Gemini (`gemini-4-hydrogen`)**: **`NOT VERIFIED`** (`session-start` + readback passed; `opening` timed out at `59989ms` with `classification: "timeout"`, `runOutcome: "failed"`, `unknownUsageRequests: 1`; earlier attempt returned HTTP 503 `UNAVAILABLE`).
+
+Remaining offline caveats: `choices` phase still exposes read tools for existing tests, and `boundedToolDetail` throws when >4,000 chars.

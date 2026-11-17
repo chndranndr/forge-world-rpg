@@ -195,9 +195,44 @@ export class NarratorTokenBudgetError extends Error {
   }
 }
 
+function primaryErrorDetail(error: APICallError): string {
+  const parts = [error.message];
+  const rawBody = error.responseBody ?? "";
+  try {
+    const parsed = JSON.parse(rawBody) as {
+      error?: {
+        message?: unknown;
+        metadata?: { raw?: unknown };
+      };
+    };
+    if (parsed && typeof parsed === "object" && parsed.error) {
+      if (typeof parsed.error.message === "string") {
+        parts.push(parsed.error.message);
+      }
+      if (typeof parsed.error.metadata?.raw === "string") {
+        parts.push(parsed.error.metadata.raw);
+      } else if (
+        !("previous_errors" in parsed.error) &&
+        !(
+          parsed.error.metadata &&
+          typeof parsed.error.metadata === "object" &&
+          "previous_errors" in parsed.error.metadata
+        )
+      ) {
+        parts.push(rawBody);
+      }
+      return parts.join("\n");
+    }
+  } catch {
+    // Non-JSON or truncated error body falls back to the raw string.
+  }
+  parts.push(rawBody);
+  return parts.join("\n");
+}
+
 function isSchemaOutputRefusal(
   error: unknown,
-  provider: ProviderId,
+  _provider: ProviderId,
 ): error is APICallError {
   if (
     !APICallError.isInstance(error) ||
@@ -205,7 +240,7 @@ function isSchemaOutputRefusal(
   ) {
     return false;
   }
-  const detail = `${error.message}\n${error.responseBody ?? ""}`;
+  const detail = primaryErrorDetail(error);
   if (
     /api[ _-]?key|credential|authenticat|permission|PROHIBITED_CONTENT|content policy|blocked (?:the )?request/i.test(
       detail,
@@ -222,10 +257,9 @@ function isSchemaOutputRefusal(
     );
   return (
     explicitSchemaRefusal ||
-    (provider === "gemini" &&
-      /specified schema produces a constraint that has too many states/i.test(
-        detail,
-      ))
+    /specified schema produces a constraint that has too many states/i.test(
+      detail,
+    )
   );
 }
 

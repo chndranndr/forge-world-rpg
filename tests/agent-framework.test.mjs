@@ -724,6 +724,158 @@ test("does not retry generic INVALID_ARGUMENT after tools, credential errors, or
   }
 });
 
+test("OpenRouter Google AI Studio schema state-limit refusal with previous_errors falls back once while primary credential errors fail closed", async () => {
+  const model = { modelId: "google/gemini-3.8-flash" };
+  let calls = 0;
+  const events = [];
+  const result = await runtimeModule.runAgent(
+    {
+      provider: "openrouter",
+      model: "google/gemini-3.8-flash",
+      prepare: () => ({
+        request: {
+          model,
+          system: "system",
+          prompt: "prompt",
+          tools: { probe: {} },
+          output: { type: "object" },
+          outputMode: "structured",
+        },
+        validate: ({ text, outputMode }) => ({
+          kind: "accepted",
+          value: { text, outputMode },
+        }),
+        repair: () => {
+          throw new Error("unexpected repair");
+        },
+      }),
+      onAttemptStart: () => {},
+      onAttemptFinish: () => {},
+      onTrace: (event) => events.push(event),
+    },
+    {
+      generateText: async (options) => {
+        calls += 1;
+        await options.onLanguageModelCallStart({ callId: `or-${calls}` });
+        if (calls === 1) {
+          assert.ok(options.output);
+          assert.ok(options.tools?.probe);
+          throw new APICallError({
+            message: "Provider returned error",
+            url: "https://openrouter.ai/api/v1/chat/completions",
+            requestBodyValues: {},
+            statusCode: 400,
+            responseBody: JSON.stringify({
+              error: {
+                message: "Provider returned error",
+                code: 400,
+                metadata: {
+                  raw: JSON.stringify({
+                    error: {
+                      code: 400,
+                      status: "INVALID_ARGUMENT",
+                      message:
+                        "The specified schema produces a constraint that has too many states for serving.",
+                    },
+                  }),
+                  provider_name: "Google AI Studio",
+                  previous_errors: [
+                    {
+                      code: 400,
+                      message: "Provider returned error",
+                      raw: JSON.stringify({
+                        error: {
+                          status: "INVALID_ARGUMENT",
+                          message:
+                            "API key not valid. Please pass a valid API key.",
+                          details: [{ reason: "API_KEY_INVALID" }],
+                        },
+                      }),
+                    },
+                  ],
+                },
+              },
+            }),
+            isRetryable: false,
+          });
+        }
+        assert.equal(options.output, undefined);
+        assert.ok(options.tools?.probe);
+        await options.onLanguageModelCallEnd({
+          callId: `or-${calls}`,
+          usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+          finishReason: "stop",
+          performance: { responseTimeMs: 1 },
+        });
+        return { text: '{"ok":true}', finishReason: "stop" };
+      },
+    },
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.outputMode, "legacy_fallback");
+  assert.equal(
+    events.find((event) => event.kind === "outcome")?.outputMode,
+    "legacy_fallback",
+  );
+
+  let primaryAuthCalls = 0;
+  const primaryAuthError = new APICallError({
+    message: "Provider returned error",
+    url: "https://openrouter.ai/api/v1/chat/completions",
+    requestBodyValues: {},
+    statusCode: 400,
+    responseBody: JSON.stringify({
+      error: {
+        message: "Provider returned error",
+        code: 400,
+        metadata: {
+          raw: JSON.stringify({
+            error: {
+              status: "INVALID_ARGUMENT",
+              message: "API key not valid. Please pass a valid API key.",
+              details: [{ reason: "API_KEY_INVALID" }],
+            },
+          }),
+        },
+      },
+    }),
+    isRetryable: false,
+  });
+  await assert.rejects(
+    runtimeModule.runAgent(
+      {
+        provider: "openrouter",
+        model: "google/gemini-3.8-flash",
+        prepare: () => ({
+          request: {
+            model,
+            system: "system",
+            prompt: "prompt",
+            output: { type: "object" },
+            outputMode: "structured",
+          },
+          validate: () => {
+            throw new Error("unexpected validation");
+          },
+          repair: () => {
+            throw new Error("unexpected repair");
+          },
+        }),
+        onAttemptStart: () => {},
+        onAttemptFinish: () => {},
+      },
+      {
+        generateText: async () => {
+          primaryAuthCalls += 1;
+          throw primaryAuthError;
+        },
+      },
+    ),
+    (err) => err === primaryAuthError,
+  );
+  assert.equal(primaryAuthCalls, 1);
+});
+
 test("classifies invalid native-tool arguments in model and outcome traces", async () => {
   const model = { modelId: "same-provider-model" };
   const error = new InvalidToolInputError({

@@ -248,7 +248,7 @@ function errorForStorage(
     error instanceof Error &&
     "responseBody" in error &&
     typeof error.responseBody === "string"
-      ? scrubbed(error.responseBody, 800, providerKey)
+      ? scrubbed(error.responseBody, 4_000, providerKey)
       : undefined;
   const details = {
     ...(message ? { detail: message } : {}),
