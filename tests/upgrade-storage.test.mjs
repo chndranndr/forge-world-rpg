@@ -1437,7 +1437,7 @@ test("populated schema-2 data migrates to schema 12 and accepts custom ledger an
     .all()
     .map((row) => row.name);
   raw.close();
-  assert.equal(version, 13);
+  assert.equal(version, api.SCHEMA_VERSION);
   assert.ok(tableNames.includes("ai_credentials"));
   assert.ok(tableNames.includes("ai_profiles"));
   assert.ok(tableNames.includes("session_ai_bindings"));
@@ -1819,7 +1819,7 @@ test("missing trace columns are repaired without rewriting legacy telemetry", (t
     .map((row) => row.name);
   const version = inspect.prepare("PRAGMA user_version").get().user_version;
   inspect.close();
-  assert.equal(version, 13);
+  assert.equal(version, api.SCHEMA_VERSION);
   assert.ok(columns.includes("trace_json"));
   assert.equal(reopened.getSession("trace-repair-session").name, undefined);
   assert.equal(reopened.getSession("trace-repair-session").pinned, false);
@@ -1906,7 +1906,7 @@ test("v3 backups restore profiles, bindings, and ledger fields and add the trace
     )
     .get(ledger.id);
   inspect.close();
-  assert.equal(version, 13);
+  assert.equal(version, api.SCHEMA_VERSION);
   assert.ok(columns.includes("trace_json"));
   assert.deepEqual(
     { ...ledgerRow },
@@ -1959,6 +1959,15 @@ test("v4 databases migrate to v12 with legacy session metadata defaults", (t) =>
   raw.exec(`
     PRAGMA foreign_keys = OFF;
     BEGIN IMMEDIATE;
+    DROP TABLE narrative_director_runs;
+    DROP TABLE narrative_director_state;
+    DROP TABLE memory_compression_runs;
+    DROP TABLE memory_compression_outbox;
+    DROP TABLE memory_tree_nodes_fts;
+    DROP TABLE memory_tree_nodes;
+    DROP TABLE memory_note_supersessions;
+    DROP TABLE memory_notes_fts;
+    DROP TABLE memory_notes;
     DROP TABLE world_events;
     DROP TABLE quest_replay_evidence;
     DROP TABLE quest_memory_notes;
@@ -2000,7 +2009,10 @@ test("v4 databases migrate to v12 with legacy session metadata defaults", (t) =>
   assert.equal(session.name, undefined);
   assert.equal(session.pinned, false);
   const inspect = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(inspect.prepare("PRAGMA user_version").get().user_version, 13);
+  assert.equal(
+    inspect.prepare("PRAGMA user_version").get().user_version,
+    api.SCHEMA_VERSION,
+  );
   assert.ok(
     inspect
       .prepare("PRAGMA table_info(sessions)")

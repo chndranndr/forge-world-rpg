@@ -42,6 +42,8 @@ import {
   WorldSeedShapeError,
   type WorldSeedRequest,
 } from "../shared/story-seed.js";
+import { awaitPendingMemoryJobs } from "./memory-maintenance.js";
+import { awaitPendingDirectorRuns } from "./narrative-director.js";
 import { generateWorldSeed, WORLD_SEED_TIMEOUT_MS } from "./world-seed.js";
 import type { AiProfile } from "../shared/ai-profile.js";
 import {
@@ -1156,6 +1158,10 @@ async function restoreDatabase(
   const oldPath = `${ref.path}.previous-${randomUUID()}`;
   const staged = await GameDatabase.restoreFrom(backupPath, stagedPath);
   staged.close();
+  await Promise.allSettled([
+    awaitPendingDirectorRuns(),
+    awaitPendingMemoryJobs(),
+  ]);
   ref.current.close();
   rmSync(`${ref.path}-wal`, { force: true });
   rmSync(`${ref.path}-shm`, { force: true });
@@ -2257,6 +2263,17 @@ export function createHttpServer(
                     : "Quest command tidak valid.",
                 );
               }
+              let providerConfig:
+                { apiKey?: string; baseURL?: string } | undefined;
+              const questSession = db.getSession(id);
+              if (questSession) {
+                try {
+                  providerConfig = resolveSessionProviderConfig(
+                    db,
+                    questSession,
+                  );
+                } catch {}
+              }
               jsonResponse(
                 response,
                 202,
@@ -2266,6 +2283,14 @@ export function createHttpServer(
                     requestId: validateRequestId(input.requestId),
                     expectedRevision: requiredRevision(input.expectedRevision),
                     work: { kind: "quest_command", command },
+                    ...(providerConfig?.apiKey === undefined
+                      ? {}
+                      : { providerKey: providerConfig.apiKey }),
+                    ...(providerConfig?.baseURL === undefined
+                      ? {}
+                      : { providerBaseURL: providerConfig.baseURL }),
+                    enableDirector:
+                      process.env.FWORLD_NARRATIVE_DIRECTOR !== "off",
                   }),
                 ),
               );
@@ -2363,6 +2388,39 @@ export function createHttpServer(
               jsonResponse(response, 200, db.getUsageSummary(id, requestId));
               return;
             }
+            if (action === "director" && method === "GET") {
+              strictQuery(url, []);
+              const session = db.getSession(id);
+              if (!session) throw new NotFoundError("Session tidak ditemukan.");
+              const rawState = db.getNarrativeDirectorState(id);
+              const publicDirectorState = {
+                ...rawState,
+                arcs: rawState.arcs.map(({ npcAgendas: _agendas, ...arc }) => ({
+                  ...arc,
+                  candidateBeats: arc.candidateBeats.filter(
+                    (beat) =>
+                      beat.visibility === "public" ||
+                      beat.knownBy.includes("player"),
+                  ),
+                })),
+              };
+              jsonResponse(response, 200, {
+                state: publicDirectorState,
+                runs: db.listNarrativeDirectorRuns(id, 20),
+              });
+              return;
+            }
+            if (action === "memory" && method === "GET") {
+              strictQuery(url, []);
+              const session = db.getSession(id);
+              if (!session) throw new NotFoundError("Session tidak ditemukan.");
+              jsonResponse(response, 200, {
+                wake: db.wakeMemory(id, { audienceId: "player" }),
+                compressionRuns: db.listMemoryCompressionRuns(id, 20),
+                metrics: db.getMemoryCompressionSummary(id),
+              });
+              return;
+            }
             const runMatch = action?.match(/^runs\/([^/]+)$/);
             if (runMatch && method === "GET") {
               const run = getSessionRun(
@@ -2430,6 +2488,8 @@ export function createHttpServer(
                       ? {}
                       : { providerBaseURL: providerConfig.baseURL }),
                     contextCache,
+                    enableDirector:
+                      process.env.FWORLD_NARRATIVE_DIRECTOR !== "off",
                   }),
                 ),
               );
@@ -2581,7 +2641,12 @@ export function startServer(options: StartServerOptions = {}): Promise<Server> {
   server.headersTimeout = 10_000;
   server.requestTimeout = 30_000;
   server.keepAliveTimeout = 5_000;
-  server.on("close", () => ref.current.close());
+  server.on("close", () => {
+    void Promise.allSettled([
+      awaitPendingDirectorRuns(),
+      awaitPendingMemoryJobs(),
+    ]).finally(() => ref.current.close());
+  });
   return new Promise((resolvePromise, reject) => {
     server.once("error", (error) => {
       ref.current.close();

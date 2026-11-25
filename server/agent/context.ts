@@ -16,6 +16,8 @@ import { sceneParticipants } from "../../shared/world.js";
 import type { MovementCandidate } from "../../shared/world.js";
 import { normalizeNarratorSystemPrompt } from "../../shared/narrator-prompt.js";
 import { NarratorResponseSchema } from "../../shared/narrator-response.js";
+import type { DirectorGuidance } from "../../shared/narrative-director.js";
+import type { MemoryWakeEntry } from "../../shared/optmem.js";
 import { storySeedContext, type StorySeed } from "../../shared/story-seed.js";
 
 export type NarratorRunKind = "turn" | "opening" | "choices";
@@ -39,6 +41,7 @@ const SECTION_CHAR_LIMITS = {
   facts: 1_800,
   npcKnowledge: 1_800,
   summaries: 2_000,
+  directorGuidance: 1_600,
   lore: 2_600,
   history: 3_600,
 };
@@ -52,6 +55,8 @@ export interface NarratorContextInput {
   movement?: MovementCandidate;
   lore?: LoreEntry[];
   storySummaries?: StorySummary[];
+  episodicMemory?: MemoryWakeEntry[];
+  directorGuidance?: DirectorGuidance;
   effectContext?: EffectContext;
   estimateTokens?: (
     chars: number,
@@ -386,7 +391,7 @@ const QUEST_OFFER_INSTRUCTIONS =
   'Set questProposal to "requested" only when this turn clearly establishes a new quest offer from the server-selected NPC, or a player-origin offer when no NPC interlocutor is selected; otherwise null. Never write quest text. A separate step writes the quest from player-visible information only.';
 
 const EFFECT_CONTRACT_INSTRUCTIONS =
-  "Effect contract: every target must be an existing id from this context, never a display name or a translation: RELATIONSHIP_CHANGE target must be one of the ids in game.relationshipCatalog and npcId names the affected character, attributes use the game attribute ids, and NPC effects use npc ids. game.relationshipCatalog lists the relationship ids and names regardless of the selected NPC, while state.relationships only adds the values of the current interlocutor and is empty when no NPC is the interlocutor.";
+  "Effect contract: every target must be an existing id from this context, never a display name or a translation: RELATIONSHIP_CHANGE target must be one of the ids in game.relationshipCatalog and npcId names the affected character, attributes use the game attribute ids, and NPC effects use npc ids. game.relationshipCatalog lists the relationship ids and names regardless of the selected NPC, while state.relationships only adds the values of the current interlocutor and is empty when no NPC is the interlocutor. Canonical current state always overrides older episodic memory summaries and uncommitted director guidance; use zoom_memory(nodeId) only when older raw detail is needed.";
 
 function storySeedInstructions(seed: StorySeed): string {
   const { mode, directionRule } = storySeedContext(seed);
@@ -707,10 +712,16 @@ export function buildNarratorContext(
         }
       : null,
     summaries: [] as Array<{
+      nodeId?: string;
+      level?: number;
+      canZoom?: boolean;
       fromSequence: number;
       toSequence: number;
       summary: string;
     }>,
+    ...(input.directorGuidance
+      ? { directorGuidance: {} as Record<string, unknown> }
+      : {}),
     lore: [] as PromptLoreEntry[],
   };
 
@@ -1063,7 +1074,15 @@ export function buildNarratorContext(
     );
   }
 
-  const summaryCandidates = (input.storySummaries ?? [])
+  const episodicCandidates = (input.episodicMemory ?? []).map((entry) => ({
+    nodeId: entry.nodeId,
+    level: entry.level,
+    canZoom: entry.canZoom,
+    fromSequence: entry.sourceFromSeq,
+    toSequence: entry.sourceToSeq,
+    summary: entry.summary.slice(0, 800),
+  }));
+  const legacySummaryCandidates = (input.storySummaries ?? [])
     .filter(
       (summary) =>
         summary.visibility === "public" ||
@@ -1076,12 +1095,69 @@ export function buildNarratorContext(
       toSequence: summary.toSequence,
       summary: summary.summary.slice(0, 800),
     }));
+  const summaryCandidates = episodicCandidates.length
+    ? episodicCandidates
+    : legacySummaryCandidates;
   addCandidates(
     "summaries",
     context.summaries,
     summaryCandidates,
     SECTION_CHAR_LIMITS.summaries,
   );
+
+  if (input.directorGuidance) {
+    const guidance = input.directorGuidance;
+    const boundedArcs: typeof guidance.arcs = [];
+    let guidanceOmitted = 0;
+    const targetGuidance: Record<string, unknown> = {
+      uncommittedGuidance: true,
+      ...(guidance.trajectoryNote
+        ? { trajectoryNote: guidance.trajectoryNote.slice(0, 400) }
+        : {}),
+      arcs: boundedArcs,
+      questCandidates: [] as typeof guidance.questCandidates,
+    };
+    context.directorGuidance = targetGuidance;
+    for (const arc of guidance.arcs) {
+      boundedArcs.push(arc);
+      const serialized = JSON.stringify(targetGuidance);
+      const measured = measure();
+      if (
+        serialized.length > SECTION_CHAR_LIMITS.directorGuidance ||
+        measured.contextChars > MAX_CONTEXT_CHARS ||
+        measured.approximateTokens > MAX_CONTEXT_TOKENS
+      ) {
+        boundedArcs.pop();
+        guidanceOmitted += 1;
+      }
+    }
+    const targetCandidates =
+      targetGuidance.questCandidates as typeof guidance.questCandidates;
+    for (const cand of guidance.questCandidates) {
+      targetCandidates.push(cand);
+      const serialized = JSON.stringify(targetGuidance);
+      const measured = measure();
+      if (
+        serialized.length > SECTION_CHAR_LIMITS.directorGuidance ||
+        measured.contextChars > MAX_CONTEXT_CHARS ||
+        measured.approximateTokens > MAX_CONTEXT_TOKENS
+      ) {
+        targetCandidates.pop();
+        guidanceOmitted += 1;
+      }
+    }
+    if (boundedArcs.length === 0 && targetCandidates.length === 0) {
+      delete context.directorGuidance;
+      record("directorGuidance", 0, 0, guidanceOmitted);
+    } else {
+      record(
+        "directorGuidance",
+        JSON.stringify(targetGuidance).length,
+        boundedArcs.length + targetCandidates.length,
+        guidanceOmitted,
+      );
+    }
+  }
 
   const discoveredLoreIds = new Set(state.world.discoveredLoreIds ?? []);
   const loreCandidates = (input.lore ?? [])

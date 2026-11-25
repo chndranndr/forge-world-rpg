@@ -27,7 +27,7 @@ import {
   NarratorContextError,
   type NarratorContextInput,
 } from "./agent/context.js";
-import type { MemorySearch } from "./agent/knowledge.js";
+import type { MemorySearch, ZoomMemory } from "./agent/knowledge.js";
 import {
   AgentTraceCollector,
   MAX_RUN_TOTAL_TOKENS,
@@ -45,6 +45,7 @@ export interface NarratorInput extends NarratorContextInput {
   providerKey: string;
   providerBaseURL?: string;
   searchMemory: MemorySearch;
+  zoomMemory?: ZoomMemory;
   onAttemptStart: (event: AttemptEvent) => void | Promise<void>;
   onAttemptFinish: (event: AttemptEvent) => void | Promise<void>;
   onAttemptMetadata?: (event: AttemptMetadataEvent) => void | Promise<void>;
@@ -128,7 +129,7 @@ function modelBasename(session: GameSession): string {
   return model.split("/").at(-1) ?? model;
 }
 
-function reasoningFor(session: GameSession): AgentReasoning | undefined {
+export function reasoningFor(session: GameSession): AgentReasoning | undefined {
   if (process.env.FWORLD_AI_REASONING !== "off") return undefined;
   if (session.ai.provider !== "gemini") return undefined;
   const model = modelBasename(session);
@@ -139,7 +140,7 @@ function reasoningFor(session: GameSession): AgentReasoning | undefined {
   return undefined;
 }
 
-function providerOptionsFor(
+export function providerOptionsFor(
   session: GameSession,
 ): AgentProviderOptions | undefined {
   if (session.ai.provider === "openrouter") {
@@ -170,7 +171,7 @@ function providerOptionsFor(
   };
 }
 
-function modelFor(
+export function modelFor(
   session: GameSession,
   providerKey: string,
   providerBaseURL?: string,
@@ -516,6 +517,7 @@ async function runNarratorCall(
             harness = createNarratorHarness({
               input,
               searchMemory: input.searchMemory,
+              ...(input.zoomMemory ? { zoomMemory: input.zoomMemory } : {}),
               signal,
             });
           } catch (error) {

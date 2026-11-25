@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
+import type { generateText } from "ai";
 import { useItem as applyItem } from "../shared/engine.js";
+import {
+  evaluateDirectorTrigger,
+  type DirectorTriggerReason,
+} from "../shared/narrative-director.js";
 import type { QuestCommand, QuestReduction } from "../shared/quest-domain.js";
 import type {
   GameDefinition,
@@ -19,6 +24,10 @@ import {
   NarratorTimeoutError,
   NarratorTokenBudgetError,
 } from "./agent/runtime.js";
+import {
+  enqueueNarrativeDirectorTask,
+  runNarrativeDirector,
+} from "./narrative-director.js";
 import { applyQuestEvent, applyWorldAction } from "./quest-turn.js";
 import {
   assertProposalAllowed,
@@ -342,6 +351,10 @@ export function startSessionRun(
     providerKey?: string;
     providerBaseURL?: string;
     contextCache?: GeminiContextCache;
+    narratorGenerateText?: typeof generateText;
+    directorGenerateText?: typeof generateText;
+    enableDirector?: boolean;
+    skipDirector?: boolean;
   },
 ): RunRecord {
   const kind: RunKind =
@@ -389,6 +402,10 @@ async function runStarted(
     providerKey?: string;
     providerBaseURL?: string;
     contextCache?: GeminiContextCache;
+    narratorGenerateText?: typeof generateText;
+    directorGenerateText?: typeof generateText;
+    enableDirector?: boolean;
+    skipDirector?: boolean;
   },
   started: RunRecord,
 ): Promise<void> {
@@ -411,7 +428,13 @@ async function runStarted(
       return;
     }
     if (input.work.kind === "quest_command") {
-      commitQuestCommand(db, session, input.requestId, input.work.command);
+      commitQuestCommand(db, session, input.requestId, input.work.command, {
+        providerKey: input.providerKey,
+        providerBaseURL: input.providerBaseURL,
+        directorGenerateText: input.directorGenerateText,
+        enableDirector: input.enableDirector,
+        skipDirector: input.skipDirector,
+      });
       return;
     }
 
@@ -429,103 +452,113 @@ async function runStarted(
     const attemptIds = new Map<number, string>();
     const proposalState =
       kind === "turn" ? db.getQuestSessionState(session.id) : undefined;
-    const outcome = await runNarrator({
-      session,
-      history: knowledge.history,
-      kind,
-      playerAction,
-      providerKey: input.providerKey ?? "",
-      ...(input.providerBaseURL === undefined
-        ? {}
-        : { providerBaseURL: input.providerBaseURL }),
-      ...(worldMap ? { worldMap } : {}),
-      ...(movement ? { movement } : {}),
-      lore: knowledge.lore,
-      storySummaries: knowledge.storySummaries,
-      ...(proposalState &&
-      queuedProposalCount(proposalState) < MAX_QUEUED_PROPOSALS
-        ? {
-            questProposals: {
-              existingTitles: proposalState.definitions.map(
-                ({ title }) => title,
-              ),
-            },
-          }
-        : {}),
-      effectContext: {
-        ...(worldMap ? { worldMap } : {}),
-        loreEntries: knowledge.lore,
+    const outcome = await runNarrator(
+      {
+        session,
+        history: knowledge.history,
+        kind,
         playerAction,
+        providerKey: input.providerKey ?? "",
+        ...(input.providerBaseURL === undefined
+          ? {}
+          : { providerBaseURL: input.providerBaseURL }),
+        ...(worldMap ? { worldMap } : {}),
+        ...(movement ? { movement } : {}),
+        lore: knowledge.lore,
+        storySummaries: knowledge.storySummaries,
+        episodicMemory: knowledge.episodicMemory,
+        ...(knowledge.directorGuidance
+          ? { directorGuidance: knowledge.directorGuidance }
+          : {}),
+        ...(proposalState &&
+        queuedProposalCount(proposalState) < MAX_QUEUED_PROPOSALS
+          ? {
+              questProposals: {
+                existingTitles: proposalState.definitions.map(
+                  ({ title }) => title,
+                ),
+              },
+            }
+          : {}),
+        effectContext: {
+          ...(worldMap ? { worldMap } : {}),
+          loreEntries: knowledge.lore,
+          playerAction,
+        },
+        ...(input.contextCache
+          ? {
+              contextCache: {
+                client: input.contextCache,
+                databaseScope: db,
+              },
+            }
+          : {}),
+        estimateTokens: (chars, provider, model) =>
+          db.estimateTokens(chars, provider, model),
+        onContext: (telemetry) =>
+          db.saveContextTelemetry(session.id, input.requestId, telemetry),
+        searchMemory: knowledge.searchMemory,
+        zoomMemory: knowledge.zoomMemory,
+        onFallback: (event) => {
+          console.warn("[fworld] structured output fallback", {
+            sessionId: session.id,
+            requestId: input.requestId,
+            provider: event.provider,
+            model: event.model,
+            outputMode: event.outputMode,
+            classification: event.classification,
+          });
+        },
+        onAttemptStart: async (event) => {
+          const record = db.startAiRequest({
+            sessionId: session.id,
+            requestId: input.requestId,
+            kind,
+            attempt: event.step,
+            provider: event.provider,
+            model: event.model,
+          });
+          attempts.set(event.step, record.id);
+          attemptIds.set(event.step, record.id);
+        },
+        onAttemptMetadata: async (event) => {
+          const id = attemptIds.get(event.step);
+          if (!id) return;
+          db.annotateAiRequest(id, {
+            ...(event.phase === undefined ? {} : { phase: event.phase }),
+            ...(event.outputMode === undefined
+              ? {}
+              : { outputMode: event.outputMode }),
+            ...(event.schemaErrorCategory === undefined
+              ? {}
+              : { schemaErrorCategory: event.schemaErrorCategory }),
+            ...(event.toolErrorCategory === undefined
+              ? {}
+              : { toolErrorCategory: event.toolErrorCategory }),
+          });
+        },
+        onAttemptFinish: async (event) => {
+          const id = attempts.get(event.step);
+          if (!id) return;
+          attempts.delete(event.step);
+          db.finishAiRequest(id, {
+            status: event.status === "succeeded" ? "succeeded" : "failed",
+            usage: event.usage
+              ? {
+                  ...event.usage,
+                  cachedInputTokens: event.cachedInputTokens,
+                  reasoningTokens: event.reasoningTokens,
+                }
+              : undefined,
+            latencyMs: event.latencyMs,
+            finishReason: event.finishReason,
+          });
+        },
       },
-      ...(input.contextCache
-        ? {
-            contextCache: {
-              client: input.contextCache,
-              databaseScope: db,
-            },
-          }
-        : {}),
-      estimateTokens: (chars, provider, model) =>
-        db.estimateTokens(chars, provider, model),
-      onContext: (telemetry) =>
-        db.saveContextTelemetry(session.id, input.requestId, telemetry),
-      searchMemory: knowledge.searchMemory,
-      onFallback: (event) => {
-        console.warn("[fworld] structured output fallback", {
-          sessionId: session.id,
-          requestId: input.requestId,
-          provider: event.provider,
-          model: event.model,
-          outputMode: event.outputMode,
-          classification: event.classification,
-        });
-      },
-      onAttemptStart: async (event) => {
-        const record = db.startAiRequest({
-          sessionId: session.id,
-          requestId: input.requestId,
-          kind,
-          attempt: event.step,
-          provider: event.provider,
-          model: event.model,
-        });
-        attempts.set(event.step, record.id);
-        attemptIds.set(event.step, record.id);
-      },
-      onAttemptMetadata: async (event) => {
-        const id = attemptIds.get(event.step);
-        if (!id) return;
-        db.annotateAiRequest(id, {
-          ...(event.phase === undefined ? {} : { phase: event.phase }),
-          ...(event.outputMode === undefined
-            ? {}
-            : { outputMode: event.outputMode }),
-          ...(event.schemaErrorCategory === undefined
-            ? {}
-            : { schemaErrorCategory: event.schemaErrorCategory }),
-          ...(event.toolErrorCategory === undefined
-            ? {}
-            : { toolErrorCategory: event.toolErrorCategory }),
-        });
-      },
-      onAttemptFinish: async (event) => {
-        const id = attempts.get(event.step);
-        if (!id) return;
-        attempts.delete(event.step);
-        db.finishAiRequest(id, {
-          status: event.status === "succeeded" ? "succeeded" : "failed",
-          usage: event.usage
-            ? {
-                ...event.usage,
-                cachedInputTokens: event.cachedInputTokens,
-                reasoningTokens: event.reasoningTokens,
-              }
-            : undefined,
-          latencyMs: event.latencyMs,
-          finishReason: event.finishReason,
-        });
-      },
-    });
+      input.narratorGenerateText
+        ? { generateText: input.narratorGenerateText }
+        : {},
+    );
 
     if (outcome.response.type !== "narrative") {
       throw new Error("Narrator tidak menyelesaikan respons cerita.");
@@ -798,7 +831,7 @@ async function runStarted(
       nextSequence: session.nextSequence + messages.length,
       updatedAt: now,
     };
-    db.commitRun(input.sessionId, input.requestId, {
+    const commitResult = db.commitRun(input.sessionId, input.requestId, {
       state: nextState,
       ...(quest
         ? {
@@ -828,6 +861,25 @@ async function runStarted(
       },
     });
     db.finishAiRunOutcome(input.sessionId, input.requestId, "accepted");
+    if (kind === "turn" && !input.skipDirector) {
+      enqueueDirectorPostCommit({
+        db,
+        session,
+        committedSession: commitResult.session,
+        requestId: input.requestId,
+        previousState: session.state,
+        nextState,
+        questEvents: questEvents.map(({ eventRecord }) => eventRecord),
+        ...(questState ? { previousQuestState: questState } : {}),
+        ...(quest?.session ? { nextQuestState: quest.session } : {}),
+        ...(worldMap ? { worldMap } : {}),
+        playerAction,
+        providerKey: input.providerKey,
+        providerBaseURL: input.providerBaseURL,
+        directorGenerateText: input.directorGenerateText,
+        enableDirector: input.enableDirector,
+      });
+    }
   } catch (error) {
     try {
       db.finishAiRunOutcome(input.sessionId, input.requestId, "failed");
@@ -986,14 +1038,156 @@ async function commitItem(
   });
 }
 
+function enqueueDirectorPostCommit(input: {
+  db: GameDatabase;
+  session: StoredSession;
+  committedSession: StoredSession;
+  requestId: string;
+  previousState: SessionState;
+  nextState: SessionState;
+  questEvents: ReturnType<typeof applyWorldAction>["eventRecord"][];
+  previousQuestState?: ReturnType<GameDatabase["getQuestSessionState"]>;
+  nextQuestState?: ReturnType<GameDatabase["getQuestSessionState"]>;
+  worldMap?: WorldMap;
+  playerAction: string;
+  providerKey?: string;
+  providerBaseURL?: string;
+  directorGenerateText?: typeof generateText;
+  enableDirector?: boolean;
+}): void {
+  const { db, session, committedSession, requestId } = input;
+  void enqueueNarrativeDirectorTask(session.id, async () => {
+    try {
+      const currentDirector = db.getNarrativeDirectorState(session.id);
+      const turnCount =
+        input.nextQuestState?.turnCount ?? committedSession.nextSequence;
+      const trigger = evaluateDirectorTrigger({
+        state: currentDirector,
+        turnCount,
+        previousState: input.previousState,
+        nextState: input.nextState,
+        questEvents: input.questEvents,
+        ...(input.previousQuestState
+          ? { previousQuestState: input.previousQuestState }
+          : {}),
+        ...(input.nextQuestState
+          ? { nextQuestState: input.nextQuestState }
+          : {}),
+        playerAction: input.playerAction,
+      });
+      if (!trigger.shouldRun) {
+        if (
+          currentDirector.lastEvaluatedTurn !== turnCount ||
+          currentDirector.stagnationTurns !== trigger.nextStagnationTurns
+        ) {
+          db.saveNarrativeDirectorState({
+            ...currentDirector,
+            lastEvaluatedTurn: turnCount,
+            stagnationTurns: trigger.nextStagnationTurns,
+          });
+        }
+        db.recordNarrativeDirectorRun({
+          id: randomUUID(),
+          sessionId: session.id,
+          turnRequestId: requestId,
+          triggerReason: trigger.reason,
+          status: "skipped",
+          latencyMs: 0,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          cachedInputTokens: null,
+          reasoningTokens: null,
+          acceptedCount: 0,
+          rejectedCount: 0,
+          rejectionReasons: [],
+          inputChars: 0,
+          outputChars: 0,
+          createdAt: new Date().toISOString(),
+        });
+        return;
+      }
+      if (
+        (input.enableDirector || input.directorGenerateText) &&
+        (input.providerKey ||
+          session.ai.provider === "custom" ||
+          input.directorGenerateText)
+      ) {
+        await runNarrativeDirector({
+          db,
+          session: committedSession,
+          turnRequestId: requestId,
+          triggerReason: trigger.reason as DirectorTriggerReason,
+          turnCount,
+          questState:
+            input.nextQuestState ?? db.getQuestSessionState(session.id),
+          ...(input.worldMap ? { worldMap: input.worldMap } : {}),
+          playerAction: input.playerAction,
+          providerKey: input.providerKey ?? "",
+          ...(input.providerBaseURL === undefined
+            ? {}
+            : { providerBaseURL: input.providerBaseURL }),
+          ...(input.directorGenerateText
+            ? { options: { generateText: input.directorGenerateText } }
+            : {}),
+        });
+      } else {
+        if (
+          currentDirector.lastEvaluatedTurn !== turnCount ||
+          currentDirector.stagnationTurns !== trigger.nextStagnationTurns
+        ) {
+          db.saveNarrativeDirectorState({
+            ...currentDirector,
+            lastEvaluatedTurn: turnCount,
+            stagnationTurns: trigger.nextStagnationTurns,
+          });
+        }
+        db.recordNarrativeDirectorRun({
+          id: randomUUID(),
+          sessionId: session.id,
+          turnRequestId: requestId,
+          triggerReason: trigger.reason,
+          status: "skipped",
+          latencyMs: 0,
+          inputTokens: null,
+          outputTokens: null,
+          totalTokens: null,
+          cachedInputTokens: null,
+          reasoningTokens: null,
+          acceptedCount: 0,
+          rejectedCount: 0,
+          rejectionReasons: ["Director disabled or credentials unavailable."],
+          inputChars: 0,
+          outputChars: 0,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    } catch (directorError) {
+      console.warn("[fworld] narrative director scheduling failed", {
+        sessionId: session.id,
+        requestId,
+        ...safeFailureDetails(directorError),
+      });
+    }
+  });
+}
+
 function commitQuestCommand(
   db: GameDatabase,
   session: StoredSession,
   requestId: string,
   command: QuestCommand,
+  directorOptions: {
+    providerKey?: string;
+    providerBaseURL?: string;
+    directorGenerateText?: typeof generateText;
+    enableDirector?: boolean;
+    skipDirector?: boolean;
+  } = {},
 ): void {
   const questState = db.getQuestSessionState(session.id);
   const knownFactIds = db.getQuestKnownFactIds(session.id);
+  const worldMap = db.getWorldMap(session);
   assertProposalCommandAllowed(questState, command);
   let quest = applyWorldAction({
     sessionId: session.id,
@@ -1001,7 +1195,7 @@ function commitQuestCommand(
     state: session.state,
     knownFactIds,
     snapshot: questState,
-    worldMap: db.getWorldMap(session),
+    worldMap,
     action: { type: "quest_command", command },
   });
   const questEvents = [quest];
@@ -1012,7 +1206,7 @@ function commitQuestCommand(
       sessionId: session.id,
       game: session.definitionSnapshot,
       knownFactIds,
-      worldMap: db.getWorldMap(session),
+      worldMap,
     },
     { count: 0 },
   );
@@ -1042,7 +1236,7 @@ function commitQuestCommand(
     nextSequence: session.nextSequence + 1,
     updatedAt: now,
   };
-  db.commitRun(session.id, requestId, {
+  const commitResult = db.commitRun(session.id, requestId, {
     state: quest.state,
     messages: [message],
     quest: {
@@ -1061,6 +1255,31 @@ function commitQuestCommand(
       choices: [],
     },
   });
+  if (
+    !directorOptions.skipDirector &&
+    (command.type === "abandon" || command.type === "switch_side")
+  ) {
+    enqueueDirectorPostCommit({
+      db,
+      session,
+      committedSession: commitResult.session,
+      requestId,
+      previousState: session.state,
+      nextState: quest.state,
+      questEvents: questEvents.map((entry) => entry.eventRecord),
+      previousQuestState: questState,
+      nextQuestState: quest.session,
+      ...(worldMap ? { worldMap } : {}),
+      playerAction:
+        command.type === "abandon"
+          ? `Abandon quest ${command.questId}`
+          : `Switch side from ${command.fromQuestId} to ${command.toQuestId}`,
+      providerKey: directorOptions.providerKey,
+      providerBaseURL: directorOptions.providerBaseURL,
+      directorGenerateText: directorOptions.directorGenerateText,
+      enableDirector: directorOptions.enableDirector,
+    });
+  }
 }
 
 export function getSessionRun(

@@ -1,3 +1,8 @@
+import {
+  selectDirectorGuidance,
+  type DirectorGuidance,
+} from "../../shared/narrative-director.js";
+import type { MemoryWakeEntry, MemoryZoomResult } from "../../shared/optmem.js";
 import type {
   LoreEntry,
   Message,
@@ -7,11 +12,11 @@ import type {
 import { resolveMovement } from "../../shared/world.js";
 import type { MovementCandidate } from "../../shared/world.js";
 import type { GameDatabase, StoredSession } from "../db.js";
-import { resolveNarratorScene } from "./context.js";
+import { narratorParticipants, resolveNarratorScene } from "./context.js";
 import type { NarratorRunKind } from "./context.js";
 
 export interface MemoryHit {
-  kind: "fact" | "quest" | "message";
+  kind: "fact" | "quest" | "message" | "episodic";
   id: string;
   text: string;
   source?: "config" | "story";
@@ -36,6 +41,11 @@ export type MemorySearch = (
   options: MemorySearchOptions,
 ) => Promise<MemoryHit[]>;
 
+export type ZoomMemory = (
+  nodeId: string,
+  depth?: number,
+) => MemoryZoomResult | null;
+
 export interface NarratorKnowledge {
   history: Message[];
   worldMap?: WorldMap;
@@ -44,7 +54,10 @@ export interface NarratorKnowledge {
   sceneLocationId?: string;
   lore: LoreEntry[];
   storySummaries: StorySummary[];
+  episodicMemory: MemoryWakeEntry[];
+  directorGuidance?: DirectorGuidance;
   searchMemory: MemorySearch;
+  zoomMemory: ZoomMemory;
 }
 
 export function loadNarratorKnowledge(input: {
@@ -103,12 +116,87 @@ export function loadNarratorKnowledge(input: {
           ...(kind === "turn" && playerAction ? { query: playerAction } : {}),
           limit: 8,
         });
+  const audienceId = principalNpcId ?? "player";
+  const participantNpcIds = scene
+    ? narratorParticipants(session, worldMap, scene.locationId).filter(
+        (id) => id !== "player",
+      )
+    : [];
+  const questProgress =
+    kind === "turn" ? db.getQuestSessionState(session.id).progress : [];
+  const activeQuestIds = questProgress
+    .filter((entry) => entry.status === "active")
+    .map((entry) => entry.questId);
+  const completedQuestIds = questProgress
+    .filter((entry) => entry.status === "completed")
+    .map((entry) => entry.questId);
+  const recallEntityIds = [
+    ...new Set([
+      ...participantNpcIds,
+      ...(scene?.locationId ? [scene.locationId] : []),
+      ...activeQuestIds,
+    ]),
+  ];
+  const episodicMemory = (() => {
+    if (kind === "opening") return [];
+    const wake = db.wakeMemory(session.id, {
+      audienceId,
+      maxNodes: 10,
+      maxChars: 1_400,
+    });
+    if (kind !== "turn" || !playerAction.trim()) return wake;
+    const recalled = db.recallMemory(session.id, {
+      audienceId,
+      query: playerAction,
+      entityIds: recallEntityIds,
+      limit: 4,
+      maxChars: 800,
+    });
+    const seenIds = new Set(wake.map((entry) => entry.nodeId));
+    const combined = [...wake];
+    for (const hit of recalled) {
+      if (hit.superseded || seenIds.has(hit.nodeId)) continue;
+      seenIds.add(hit.nodeId);
+      combined.push({
+        nodeId: hit.nodeId,
+        level: hit.level,
+        fromNoteSeq: hit.fromNoteSeq,
+        toNoteSeq: hit.toNoteSeq,
+        sourceFromSeq: hit.sourceFromSeq,
+        sourceToSeq: hit.sourceToSeq,
+        summary: hit.summary,
+        entityIds: hit.entityIds,
+        canZoom: hit.canZoom,
+        visibility: hit.visibility,
+      });
+    }
+    return combined;
+  })();
+  const directorGuidance =
+    kind === "turn"
+      ? selectDirectorGuidance({
+          directorState: db.getNarrativeDirectorState(session.id),
+          sessionState: session.state,
+          ...(scene?.locationId ? { locationId: scene.locationId } : {}),
+          participantNpcIds,
+          ...(principalNpcId ? { principalNpcId } : {}),
+          activeQuestIds,
+          completedQuestIds,
+          playerAction,
+        })
+      : undefined;
   const searchMemory: MemorySearch = async (query, options) => {
     options.signal.throwIfAborted();
     return db
       .searchMemory(session.id, query, options.npcId)
       .map(({ excerpt, ...hit }) => ({ ...hit, text: excerpt }));
   };
+  const zoomMemory: ZoomMemory = (nodeId, depth) =>
+    db.zoomMemory(session.id, {
+      audienceId,
+      nodeId,
+      ...(depth === undefined ? {} : { depth }),
+    });
   return {
     history,
     ...(worldMap ? { worldMap } : {}),
@@ -117,6 +205,9 @@ export function loadNarratorKnowledge(input: {
     ...(scene ? { sceneLocationId: scene.locationId } : {}),
     lore: loreEntries,
     storySummaries,
+    episodicMemory,
+    ...(directorGuidance ? { directorGuidance } : {}),
     searchMemory,
+    zoomMemory,
   };
 }

@@ -6,12 +6,14 @@ import {
   EXPORT_VERSION_WITH_WORLD_EVENTS,
   PLAYER_ID,
   type CheckRecord,
+  type EpisodicMemoryExport,
   type ExportBundle,
   type GameDefinition,
   type GameSession,
   type ItemEffect,
   type LoreDependency,
   type Message,
+  type NarrativeDirectorExport,
   type PortableQuestSave,
   type PortableQuestReplayEvidence,
   type QuestMemoryNote,
@@ -21,6 +23,18 @@ import {
   type QuestReplayEvidenceV2,
   type SessionState,
 } from "./types.js";
+import {
+  NARRATIVE_DIRECTOR_VERSION,
+  parseNarrativeDirectorState,
+  validateNarrativeDirectorReferences,
+} from "./narrative-director.js";
+import {
+  buildMemoryScopeKey,
+  computeMemoryDigest,
+  OPTMEM_SCHEMA_VERSION,
+  type EpisodicMemoryNote,
+  type MemoryNoteSupersession,
+} from "./optmem.js";
 import {
   createQuestReferenceIndex,
   createQuestRuntimeContext,
@@ -3744,6 +3758,38 @@ function collectBundleProblems(raw: unknown): string[] {
   }
   const sessionProblems = collectSessionDataProblems(raw);
   problems.push(...sessionProblems);
+  if (
+    isObject(session) &&
+    isString(session.id) &&
+    "narrativeDirector" in raw &&
+    raw.narrativeDirector !== undefined
+  ) {
+    try {
+      parseNarrativeDirectorExport(raw.narrativeDirector, session.id);
+    } catch (error) {
+      if (error instanceof ImportError) {
+        problems.push(...error.problems);
+      } else {
+        problems.push("Bagian narrativeDirector save tidak valid.");
+      }
+    }
+  }
+  if (
+    isObject(session) &&
+    isString(session.id) &&
+    "episodicMemory" in raw &&
+    raw.episodicMemory !== undefined
+  ) {
+    try {
+      parseEpisodicMemoryExport(raw.episodicMemory, session.id);
+    } catch (error) {
+      if (error instanceof ImportError) {
+        problems.push(...error.problems);
+      } else {
+        problems.push("Bagian episodicMemory save tidak valid.");
+      }
+    }
+  }
   return problems;
 }
 
@@ -3915,6 +3961,158 @@ export function validateDefinitionUpdate(
   return errors;
 }
 
+function parseNarrativeDirectorExport(
+  raw: unknown,
+  sessionId: string,
+): NarrativeDirectorExport {
+  if (!isObject(raw) || raw.version !== NARRATIVE_DIRECTOR_VERSION) {
+    throw new ImportError(["Bagian narrativeDirector save tidak valid."]);
+  }
+  try {
+    return {
+      version: NARRATIVE_DIRECTOR_VERSION,
+      state: parseNarrativeDirectorState(raw.state, sessionId),
+    };
+  } catch (error) {
+    throw new ImportError([
+      `narrativeDirector tidak valid: ${error instanceof Error ? error.message : String(error)}`,
+    ]);
+  }
+}
+
+function parseEpisodicMemoryExport(
+  raw: unknown,
+  sessionId: string,
+): EpisodicMemoryExport {
+  if (
+    !isObject(raw) ||
+    raw.version !== OPTMEM_SCHEMA_VERSION ||
+    !Array.isArray(raw.notes) ||
+    !Array.isArray(raw.supersessions)
+  ) {
+    throw new ImportError(["Bagian episodicMemory save tidak valid."]);
+  }
+  const seenNoteIds = new Set<string>();
+  const seenScopeSeq = new Set<string>();
+  const notes: EpisodicMemoryNote[] = raw.notes.map((entry, idx) => {
+    if (!isObject(entry)) {
+      throw new ImportError([`episodicMemory.notes[${idx}] harus object.`]);
+    }
+    if (
+      !isString(entry.id) ||
+      entry.sessionId !== sessionId ||
+      (entry.visibility !== "public" && entry.visibility !== "private") ||
+      !Array.isArray(entry.knownBy) ||
+      typeof entry.noteSeq !== "number" ||
+      !Number.isSafeInteger(entry.noteSeq) ||
+      entry.noteSeq < 1 ||
+      !isString(entry.sourceKind) ||
+      typeof entry.sourceFromSeq !== "number" ||
+      !Number.isSafeInteger(entry.sourceFromSeq) ||
+      entry.sourceFromSeq < 0 ||
+      typeof entry.sourceToSeq !== "number" ||
+      !Number.isSafeInteger(entry.sourceToSeq) ||
+      entry.sourceToSeq < entry.sourceFromSeq ||
+      !Array.isArray(entry.sourceMessageIds) ||
+      typeof entry.salience !== "number" ||
+      !isString(entry.category) ||
+      !Array.isArray(entry.entityIds) ||
+      !isString(entry.content) ||
+      !isString(entry.contentDigest) ||
+      entry.schemaVersion !== OPTMEM_SCHEMA_VERSION ||
+      !isString(entry.createdAt)
+    ) {
+      throw new ImportError([`episodicMemory.notes[${idx}] tidak valid.`]);
+    }
+    const scope = buildMemoryScopeKey(
+      entry.visibility,
+      entry.knownBy.filter((v): v is string => typeof v === "string"),
+    );
+    if (entry.scopeKey !== scope.scopeKey) {
+      throw new ImportError([
+        `episodicMemory.notes[${idx}] memiliki scopeKey yang tidak cocok.`,
+      ]);
+    }
+    const expectedDigest = computeMemoryDigest({
+      scopeKey: scope.scopeKey,
+      category: entry.category,
+      content: entry.content,
+    });
+    if (entry.contentDigest !== expectedDigest) {
+      throw new ImportError([
+        `episodicMemory.notes[${idx}] memiliki contentDigest yang tidak cocok.`,
+      ]);
+    }
+    if (seenNoteIds.has(entry.id)) {
+      throw new ImportError([
+        `episodicMemory.notes[${idx}] memiliki id duplikat.`,
+      ]);
+    }
+    seenNoteIds.add(entry.id);
+    const scopeSeqKey = `${scope.scopeKey}\u0000${entry.noteSeq}`;
+    if (seenScopeSeq.has(scopeSeqKey)) {
+      throw new ImportError([
+        `episodicMemory.notes[${idx}] memiliki noteSeq duplikat dalam scope.`,
+      ]);
+    }
+    seenScopeSeq.add(scopeSeqKey);
+    return {
+      id: entry.id,
+      sessionId,
+      scopeKey: scope.scopeKey,
+      visibility: scope.visibility,
+      knownBy: scope.knownBy,
+      noteSeq: entry.noteSeq,
+      sourceKind: entry.sourceKind as EpisodicMemoryNote["sourceKind"],
+      ...(isString(entry.sourceEventId)
+        ? { sourceEventId: entry.sourceEventId }
+        : {}),
+      sourceFromSeq: entry.sourceFromSeq,
+      sourceToSeq: entry.sourceToSeq,
+      sourceMessageIds: entry.sourceMessageIds.filter(
+        (v): v is string => typeof v === "string",
+      ),
+      salience: entry.salience,
+      category: entry.category as EpisodicMemoryNote["category"],
+      entityIds: entry.entityIds.filter(
+        (v): v is string => typeof v === "string",
+      ),
+      content: entry.content,
+      contentDigest: entry.contentDigest,
+      schemaVersion: OPTMEM_SCHEMA_VERSION,
+      createdAt: entry.createdAt,
+    };
+  });
+  const supersessions: MemoryNoteSupersession[] = raw.supersessions.map(
+    (entry, idx) => {
+      if (
+        !isObject(entry) ||
+        entry.sessionId !== sessionId ||
+        !isString(entry.noteId) ||
+        !isString(entry.supersededByNoteId) ||
+        !isString(entry.reason) ||
+        !isString(entry.createdAt)
+      ) {
+        throw new ImportError([
+          `episodicMemory.supersessions[${idx}] tidak valid.`,
+        ]);
+      }
+      return {
+        sessionId,
+        noteId: entry.noteId,
+        supersededByNoteId: entry.supersededByNoteId,
+        reason: entry.reason,
+        createdAt: entry.createdAt,
+      };
+    },
+  );
+  return {
+    version: OPTMEM_SCHEMA_VERSION,
+    notes,
+    supersessions,
+  };
+}
+
 export function createExportBundle(
   session: GameSession,
   messages: Message[],
@@ -3924,6 +4122,8 @@ export function createExportBundle(
   options: {
     deriveMissingQuestMemoryNotes?: boolean;
     worldEvents?: PortableWorldEvents;
+    narrativeDirector?: NarrativeDirectorExport;
+    episodicMemory?: EpisodicMemoryExport;
   } = {},
 ): ExportBundle {
   const game = pickGameDefinition(session.definitionSnapshot);
@@ -3934,7 +4134,13 @@ export function createExportBundle(
   }
   const base: Pick<
     ExportBundle,
-    "format" | "exportedAt" | "game" | "session" | "messages"
+    | "format"
+    | "exportedAt"
+    | "game"
+    | "session"
+    | "messages"
+    | "narrativeDirector"
+    | "episodicMemory"
   > = {
     format: EXPORT_FORMAT,
     exportedAt,
@@ -3977,6 +4183,22 @@ export function createExportBundle(
       if (message.check !== undefined) next.check = pickCheck(message.check);
       return next;
     }),
+    ...(options.narrativeDirector === undefined
+      ? {}
+      : {
+          narrativeDirector: parseNarrativeDirectorExport(
+            options.narrativeDirector,
+            session.id,
+          ),
+        }),
+    ...(options.episodicMemory === undefined
+      ? {}
+      : {
+          episodicMemory: parseEpisodicMemoryExport(
+            options.episodicMemory,
+            session.id,
+          ),
+        }),
   };
   const dependencies = structuredClone(loreDependencies ?? []);
   if (options.worldEvents !== undefined) {
@@ -4054,11 +4276,24 @@ export function validateExportBundle(raw: unknown): {
   loreDependencies?: LoreDependency[];
   quest?: PortableQuestSave;
   worldEvents?: PortableWorldEvents;
+  narrativeDirector?: NarrativeDirectorExport;
+  episodicMemory?: EpisodicMemoryExport;
 } {
   const problems = collectBundleProblems(raw);
   if (problems.length > 0) throw new ImportError(problems);
   const bundle = raw as ExportBundle;
   const normalized = normalizeValidatedSessionData(bundle);
+  const narrativeDirector =
+    bundle.narrativeDirector === undefined
+      ? undefined
+      : parseNarrativeDirectorExport(
+          bundle.narrativeDirector,
+          normalized.session.id,
+        );
+  const episodicMemory =
+    bundle.episodicMemory === undefined
+      ? undefined
+      : parseEpisodicMemoryExport(bundle.episodicMemory, normalized.session.id);
   const quest =
     (bundle.version === EXPORT_VERSION_WITH_QUEST ||
       bundle.version === EXPORT_VERSION_WITH_WORLD_EVENTS) &&
@@ -4084,10 +4319,24 @@ export function validateExportBundle(raw: unknown): {
           normalized.session.definitionSnapshot.items.map((item) => item.id),
         )
       : undefined;
+  if (narrativeDirector) {
+    const refErrors = validateNarrativeDirectorReferences(
+      narrativeDirector.state,
+      normalized.session.definitionSnapshot,
+      normalized.session.state,
+      quest?.snapshot.definitions ?? [],
+      normalized.session.worldMap,
+    );
+    if (refErrors.length > 0) {
+      throw new ImportError(refErrors);
+    }
+  }
   return {
     ...normalized,
     ...(quest === undefined ? {} : { quest }),
     ...(worldEvents === undefined ? {} : { worldEvents }),
+    ...(narrativeDirector === undefined ? {} : { narrativeDirector }),
+    ...(episodicMemory === undefined ? {} : { episodicMemory }),
     ...(bundle.loreDependencies === undefined
       ? {}
       : { loreDependencies: structuredClone(bundle.loreDependencies) }),

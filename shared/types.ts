@@ -3,6 +3,8 @@ import type {
   QuestPortableRecords as DomainQuestPortableRecords,
   QuestSessionState,
 } from "./quest-domain.js";
+import type { NarrativeDirectorState } from "./narrative-director.js";
+import type { EpisodicMemoryExport } from "./optmem.js";
 import type { StorySeed } from "./story-seed.js";
 import type { PortableWorldEvents } from "./world-events.js";
 
@@ -564,12 +566,21 @@ export const EXPORT_VERSION_WITH_LORE = 2;
 export const EXPORT_VERSION_WITH_QUEST = 3;
 export const EXPORT_VERSION_WITH_WORLD_EVENTS = 4;
 
+export interface NarrativeDirectorExport {
+  version: 1;
+  state: NarrativeDirectorState;
+}
+
+export type { EpisodicMemoryExport };
+
 interface ExportBundleBase {
   format: typeof EXPORT_FORMAT;
   exportedAt: string;
   game: GameDefinition;
   session: GameSession;
   messages: Message[];
+  narrativeDirector?: NarrativeDirectorExport;
+  episodicMemory?: EpisodicMemoryExport;
 }
 
 export interface QuestReplayEvidenceV1 {

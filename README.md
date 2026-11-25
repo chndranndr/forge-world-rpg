@@ -1,156 +1,167 @@
-# Fworld
+# Forge World RPG (Fworld)
 
-Aplikasi cerita RPG pribadi dengan frontend React + TypeScript + Vite dan backend Node.js lokal. Backend memakai SQLite untuk save, session, history, run, dan ledger penggunaan AI. Kebutuhan produk ada di [prd.md](prd.md); batas arsitektur dan acceptance ada di [rencana backend](backend_agent_Implementation_plan.md).
+A local-first, player-first AI RPG engine where LLMs narrate and propose emergent story developments while a deterministic engine and local SQLite database enforce canonical world truth.
 
-Antarmuka production mengikuti arah visual `mockups/`, tanpa mengadopsi simulasi AI atau gameplay prototipe.
+![Node.js](https://img.shields.io/badge/Node.js-24.13%2B-339933?logo=node.js&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-node%3Asqlite%20v14-003B57?logo=sqlite&logoColor=white)
+![Vercel AI SDK](https://img.shields.io/badge/AI%20SDK-7-000000?logo=vercel&logoColor=white)
+![Zod](https://img.shields.io/badge/Zod-4-3E67B1)
 
-## Menjalankan
+---
 
-Gunakan Node.js 24.13.x sesuai `.nvmrc`. Setup dependency dari lockfile:
+## What It Does
+
+Most AI-driven RPGs fail in three predictable ways: LLMs hallucinate inventory, currency, or NPC life status; long campaigns blow past context windows or lose narrative threads; and private NPC secrets leak into public prose.
+
+**Forge World RPG separates narrative freedom from authoritative state.** The player enters free-form actions, the LLM narrates scenes and proposes structured updates, and a deterministic Node.js server engine validates every mutation before atomically committing it to local SQLite (`127.0.0.1`). Everything—saves, lorebooks, memory indices, AI usage ledgers, and snapshots—runs locally with zero cloud lock-in.
+
+## Features
+
+- **Player-First Emergent Sandbox**: Author custom worlds in the built-in Editor, generate world seeds from a premise (**Emergent**, **Guided**, or **Directed**), or drive any scene with free-form actions, side-switching quests, and abandonable objectives.
+- **Deterministic Engine & Authoritative SQLite**: Atomic turn commits with revision concurrency, request idempotency, inventory/stats/relationship/lifecycle validation, `world_events`, and local SQLite persistence (`SCHEMA_VERSION = 14`, WAL mode, FTS5).
+- **Conditional AI Narrative Director (Phase 4)**: Off-stage planner triggered deterministically only on milestones (`player_deviation`, `quest_transition`, `major_world_change`, or `stagnation >= 5` turns) with a 2-turn cooldown, serialized per-session queue, strict non-mutating schema, and private NPC agenda isolation (`principalNpcId`)—incurring **0 extra LLM calls on routine turns**.
+- **OptMem-Inspired Episodic Memory (Phase 5)**: Append-only salient memory notes, visibility-partitioned binary summary tree, age-weighted `O(log N)` `wake`, FTS5 `recall`, recursive `zoom` inspection, automatic world-change supersession, and zero-token default compaction (with optional LLM compression).
+- **Lorebooks & Discovery Gating**: Reusable lorebook packs (`fworld-lorebook` v1) with location/action matching, version pinning per session, and discovery handles that withhold hidden lore until `DISCOVER_LORE` commits.
+- **Multi-Provider AI Profiles**: Works with Google Gemini direct (`@ai-sdk/google`), OpenRouter (`@openrouter/ai-sdk-provider`), and custom OpenAI-compatible endpoints (`@ai-sdk/openai-compatible`), with credentials stored strictly server-side in `.env`.
+- **Portable Saves & Backups**: Full export/import JSON save bundles (`fworld-save` v1–v4) with strict reference/lore-digest validation, SQLite staging backups/restore, and read-only legacy IndexedDB migration.
+
+## Agent Architecture & Guardrails
+
+Every narrator turn passes through a four-stage backend pipeline (`server/agent/`) bounded by deterministic validation before SQLite persistence, with milestone-gated planning and episodic memory maintenance running asynchronously after commit:
+
+```mermaid
+flowchart TD
+    UI["Player Action (http://127.0.0.1:5173)"] --> Turn["server/turn.ts (Auth, Origin, Revision & Idempotency)"]
+    Turn --> Knowledge["server/agent/knowledge.ts (History, Scoped Lore, OptMem Wake/Recall, Filtered Director Guidance)"]
+    Knowledge --> Context["server/agent/context.ts (Stable Prefix + Budgeted Dynamic Context)"]
+    Context --> Runtime["server/agent/runtime.ts (AI SDK 7 generateText + Explicit Gemini Cache)"]
+    Runtime -->|"Tool calls (max 3 initial steps)"| Harness["server/agent/harness.ts (Zod Local Read/Check Tools)"]
+    Harness -->|"search_memory, get_npc_details, get_item_details, run_check, zoom_memory"| Runtime
+    Runtime -->|"Structured output / legacy fallback / repair"| Engine["Deterministic Engine & Validators (shared/)"]
+    Engine -->|"Atomic commit"| DB["Local SQLite (node:sqlite, Schema v14)"]
+    DB -->|"Post-commit maintenance"| OptMem["server/memory-maintenance.ts (OptMem Tree + Outbox)"]
+    DB -->|"Milestone / deviation / stagnation trigger"| Director["server/narrative-director.ts (Conditional Director Proposal)"]
+    Director -->|"Validated non-mutating guidance"| DB
+```
+
+### Guardrails
+
+| Guardrail                     | Enforced Limit / Behavior                                                                                                                                                                                                                                       | Source                                                         |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| **Turn Deadline**             | `60s` cooperative timeout (`RUN_TIMEOUT_MS = 60_000` → `AI_TIMEOUT`); world seed generation capped at `45s` / `8,192` output tokens.                                                                                                                            | `server/agent/runtime.ts`                                      |
+| **Steps & Request Cap**       | `3` initial model steps with a hard cap of `4` total requests (`MAX_TOTAL_REQUESTS = 4`); tools are stripped on the final step to force completion.                                                                                                             | `server/agent/runtime.ts`                                      |
+| **Repair Passes & Fallback**  | Max `2` tool-free repair passes (`MAX_REPAIRS = 2`, input capped at `8,000` chars); output capped at `4,096` tokens (tool steps) and `8,192` tokens (final/repair). Single `legacy_fallback` on HTTP 400/422 schema rejection without switching model/provider. | `server/agent/runtime.ts`, `context.ts`                        |
+| **Context Budgets**           | `512,000` chars / `128,000` approx. tokens overall (`CONTEXT_TOO_LARGE` fail-fast). Section caps: `history` 3,600, `lore` 2,600, `summaries` 2,000, `directorGuidance` 1,600 chars.                                                                             | `server/agent/context.ts`                                      |
+| **Director Isolation & Caps** | Triggered only on milestone/deviation/transition/stagnation (`>= 5` turns, `2`-turn cooldown); budget `2` requests / `24,000` tokens; strict `z.strictObject` schema cannot mutate state, resurrect dead NPCs, or leak private `npcAgendas`.                    | `shared/narrative-director.ts`, `server/narrative-director.ts` |
+| **Explicit Context Caching**  | Optional Gemini 2.5/3 prefix cache (`FWORLD_GEMINI_CONTEXT_CACHE=explicit`, `300s` TTL, in-memory only, max `32` handles/process). Final tool-free answers and repairs bypass cache.                                                                            | `server/agent/gemini-cache.ts`                                 |
+| **Security & Privacy**        | Loopback-only binding (`127.0.0.1`) with strict `Host`/`Origin` checks; API keys kept in `.env` and redacted from logs, traces (`128`-event cap), exports, and backups.                                                                                         | `server/main.ts`, `server/agent/runtime.ts`                    |
+
+## Tech Stack
+
+| Layer                     | Technology                                                                                           | Role                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| **Runtime & Persistence** | Node.js `>=24.13.0 <25`, `node:sqlite` (WAL + FTS5)                                                  | Loopback API server, deterministic engine, atomic schema v14 storage         |
+| **Frontend**              | React 19, TypeScript 7, Vite 8, Plain CSS (`src/styles.css`)                                         | Dark forest/brass narrative UI, bundled Newsreader/Public Sans/IBM Plex Mono |
+| **AI Orchestration**      | Vercel AI SDK (`ai@7`), `@ai-sdk/google`, `@openrouter/ai-sdk-provider`, `@ai-sdk/openai-compatible` | Structured output, tool calling, OpenRouter pinning, custom endpoints        |
+| **Schema & Validation**   | Zod 4                                                                                                | Strict request, proposal, lorebook, save bundle, and tool contracts          |
+| **Testing & Quality**     | `node:test`, TypeScript `tsc`, Prettier                                                              | Unit, integration, upgrade, protocol fixture, and build verification         |
+
+## Installation & Running
+
+### Prerequisites
+
+- **Node.js `24.13.x`** (`.nvmrc` included; requires `>=24.13.0 <25`)
+
+### 1. Install Dependencies
+
+> **Windows PowerShell note:** Use `npm.cmd` and `npx.cmd` if execution policy restricts the `npm` script shim.
 
 ```powershell
 npm.cmd run setup
 ```
 
-Untuk development, jalankan dua terminal dari folder proyek:
+### 2. Configure Environment (`.env`)
+
+Copy `.env.example` to `.env` (git-ignored) and provide credentials for your chosen provider(s), or configure them later in **Settings** inside the app:
+
+```env
+GEMINI_API_KEY=
+OPENROUTER_API_KEY=
+# Keys saved via the UI Settings page override the values above:
+FWORLD_GEMINI_API_KEY=
+FWORLD_OPENROUTER_API_KEY=
+
+# Optional runtime flags
+FWORLD_DATA_DIR=./data
+FWORLD_BACKUP_DIR=./backups
+FWORLD_GEMINI_CONTEXT_CACHE=off   # Set "explicit" for Gemini 2.5/3 prefix caching
+FWORLD_GEMINI_SAFETY=             # Set "off" for BLOCK_NONE on direct Gemini (except civic integrity)
+FWORLD_AI_REASONING=              # "on" or "off" (also toggleable from Settings > AI)
+```
+
+For custom **OpenAI-compatible** profiles in Settings, API keys are stored in `.env` as `FWORLD_AI_KEY_<credentialId>`.
+
+### 3. Run in Development
+
+Start the backend and Vite dev server in two separate terminals:
 
 ```powershell
+# Terminal 1 — Node.js backend (http://127.0.0.1:3001)
 npm.cmd run dev:server
 ```
 
 ```powershell
+# Terminal 2 — Vite frontend (http://127.0.0.1:5173)
 npm.cmd run dev
 ```
 
-Buka `http://127.0.0.1:5173`. Vite meneruskan `/api` ke backend `http://127.0.0.1:3001`. Jangan ganti ke `localhost`; browser menyimpan IndexedDB legacy berdasarkan origin.
+Open **`http://127.0.0.1:5173`** in your browser. Keep using `127.0.0.1` rather than `localhost` so canonical origin checks and legacy IndexedDB migration match.
 
-Untuk membuka aplikasi dari ponsel di jaringan lokal tepercaya, set `server.host` di `vite.config.js` ke `"0.0.0.0"`, lalu akses `http://<IPv4-laptop>:5173`. Izinkan Node.js hanya pada profil Private Windows Firewall. Backend tetap bind ke loopback; saat development, pemeriksaan `Host`/`Origin` hanya mengizinkan origin exact dari alamat IPv4 private lokal pada port 5173. Perangkat lain di jaringan itu juga dapat mengakses aplikasi; jangan gunakan Wi-Fi publik. Browser modern menyediakan Web Crypto `getRandomValues()` pada HTTP LAN untuk membuat ID aksi yang aman. Restart kedua server setelah mengubah konfigurasi.
+> **Trusted LAN access (optional):** To test from a phone on your local Wi-Fi, set `server.host` to `"0.0.0.0"` in `vite.config.js`, allow Node.js on your Private Windows Firewall profile, restart both servers, and open `http://<your-lan-ipv4>:5173`. Do not use on public networks.
 
-Untuk menjalankan build lokal:
+### 4. Production Build & Start
+
+Stop the development servers before running the production build so port `5173` is free:
 
 ```powershell
 npm.cmd run build
 npm.cmd run start
 ```
 
-Backend menyajikan frontend dan API pada `http://127.0.0.1:5173`. Hentikan server development sebelum menjalankannya karena port harus tersedia dan tidak berpindah otomatis.
+The backend serves both the built React frontend and `/api` on **`http://127.0.0.1:5173`**.
 
-## Tampilan
+## Testing & Evaluation
 
-Antarmuka memakai shell gelap bernuansa hutan dengan aksen kuningan: rail navigasi (Perpustakaan, Sesi, Pengaturan), header halaman, aksi `Buat dunia` yang selalu terlihat di perpustakaan, ringkasan sesi terakhir, grid dunia, panggung cerita, dan drawer **Catatan lapangan**. Setiap kartu dunia menampilkan jumlah sesi dan pintasan `Sesi baru`; halaman dunia menyediakan formulir untuk memulai sesi independen dari definisi tersimpan. Settings dan editor memakai sistem gelap yang sama. Rail selebar 248px berubah menjadi bar horizontal pada ≤1199px dan navigasi bawah pada ≤899px.
+| Command              | Scope                                                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `npm.cmd run check`  | Client (`tsc --noEmit`), server (`tsc -p tsconfig.server.json`), and Prettier formatting (`prettier --check .`)             |
+| `npm.cmd test`       | Full `node:test` suite covering engine rules, SQLite v14 persistence, HTTP endpoints, Narrative Director, and OptMem memory |
+| `npm.cmd run eval`   | Offline verification scripts (`scripts/upgrade-verify.mjs` & `scripts/framework-verify.mjs`)                                |
+| `npm.cmd run doctor` | Full pre-merge gate: runs `check`, `test`, and production client + SSR server `build`                                       |
 
-Panggung cerita memberi label **Adegan N · lokasi** (turn bukan bab) dan memakai judul dunia sebagai judul panggung. Dialog hanya diambil dari turn terakhir; percakapan turn lama tetap ada di riwayat. Kartu dunia memakai enam ilustrasi sampul 3:2 (`coast`, `lantern`, `archive`, `desert`, `mountain`, `rain`) yang dipilih secara deterministik dari genre dan judul.
+> Note: `npm run eval` and `npm test` validate behavior against deterministic local fixtures and isolated HTTP servers; live-provider smoke runs and model coherence checks are tracked in the recovery docs below.
 
-Token warna, tipografi, spasi, radius, bayangan, dan gerak ada di `src/styles.css`. Font Newsreader, Public Sans, dan IBM Plex Mono dibundel di `src/assets/fonts` dan dideklarasikan lewat `@font-face`. Tekstur kulit memakai `src/assets/leather.svg`; token CSS asli dari desain tidak termasuk dalam distribusi aplikasi.
+## Example Worlds & Lorebooks
 
-## Credential dan data
+Ready-to-import templates, lorebook packs, and walkthrough stories live in [`examples/`](examples):
 
-Opsional, buat `.env` dari `.env.example`, lalu isi `GEMINI_API_KEY` dan/atau `OPENROUTER_API_KEY`. File `.env` diabaikan Git. Settings juga bisa menerima atau mengganti API key; backend menyimpannya sebagai `FWORLD_GEMINI_API_KEY` atau `FWORLD_OPENROUTER_API_KEY` di `.env`, dan nilai ini diprioritaskan atas credential environment biasa. Backend hanya mengembalikan status configured; key tidak tersimpan permanen di browser, database game, log, backup, atau export. Request AI nyata memerlukan koneksi internet dan credential provider yang sesuai.
+| File(s)                                                                                                                                                                                                                      | Purpose                                                              |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| [`examples/game-template.json`](examples/game-template.json)                                                                                                                                                                 | Starter playable world template                                      |
+| [`examples/lorebook-prontera.json`](examples/lorebook-prontera.json)                                                                                                                                                         | 21-entry CC0-1.0 original prose lorebook pack (`fworld-lorebook` v1) |
+| [`examples/lorebook-game.json`](examples/lorebook-game.json)                                                                                                                                                                 | Playable world template pinned to the Prontera lorebook              |
+| [`examples/lorebook-evolving-game.json`](examples/lorebook-evolving-game.json), [`lorebook-evolving-story.json`](examples/lorebook-evolving-story.json), [`lorebook-evolving-guide.md`](examples/lorebook-evolving-guide.md) | Evolving world lorebook showcase and companion guide                 |
 
-Provider ketiga adalah **OpenAI-compatible** melalui profil AI. Endpoint custom memakai HTTPS, atau HTTP khusus loopback (`localhost`, `127.0.0.1`, `[::1]`) untuk fixture lokal; Base URL wajib memuat prefix API seperti `https://api.example.com/v1` dan tidak boleh berakhir dengan `/chat/completions`. Key endpoint boleh kosong untuk endpoint tanpa autentikasi.
+## Documentation
 
-Profil AI menyimpan nama, provider, model, prompt narrator, dan Base URL custom di SQLite; API key disimpan terpisah di `.env` sebagai `FWORLD_AI_KEY_<credentialId>` dan hanya dikembalikan sebagai status configured. Metadata dan key disimpan lewat tombol berbeda. Mengubah nama/model/prompt mempertahankan identitas credential; mengubah provider atau Base URL membuat identitas baru tanpa menyalin key lama. Sesi menyimpan snapshot saat profil dimulai atau diterapkan, jadi mengedit profil tidak mengubah sesi berjalan sampai **Terapkan profil** ditekan; key yang dirotasi pada identitas yang sama dipakai run berikutnya. Profil default sesi baru dipilih di Settings dan baru tersimpan setelah **Simpan pengaturan AI**. Profil tidak ikut template, save JSON, atau export; backup SQLite membawa metadata dan binding tanpa key.
+- [`prd.md`](prd.md) — Product requirements document
+- [`backend_agent_Implementation_plan.md`](backend_agent_Implementation_plan.md) — Backend agent architecture, roadmap, and acceptance criteria
+- [`docs/issue-1-recovery/overview.md`](docs/issue-1-recovery/overview.md) — Issue #1 phase-by-phase recovery index ([Phase 4](docs/issue-1-recovery/phase-4.md), [Phase 5](docs/issue-1-recovery/phase-5.md), [Testing](docs/issue-1-recovery/testing.md))
+- [`AGENTS.md`](AGENTS.md) — Repository engineering and verification contract
 
-Provider, model, dan prompt sistem narrator diatur melalui Settings. Prompt bawaan dikemas dari `shared/narrator-system-prompt.json`; teks yang diedit menggantikan seluruh prompt bawaan dan dapat dipulihkan kapan saja. Perubahan default global baru disimpan setelah tombol **Simpan pengaturan AI** ditekan, lalu disalin ke sesi baru. Preferensi ukuran teks langsung diterapkan dan disimpan. Prompt sesi aktif tersimpan terpisah di konfigurasi sesi serta ikut save/export; template game tidak membawa prompt. Prompt wajib berisi teks non-whitespace dan dibatasi 8.000 karakter.
+## Author
 
-**Editor** memuat ringkasan, skenario, pemain, peta dunia, NPC, item, inventaris awal, lorebook, atribut, sumber daya, relasi, dan pratinjau. Bagian dikelompokkan tetapi tetap bebas dipilih. Draft dunia baru belum tersimpan sampai **Simpan dunia** ditekan. Menerapkan template mengganti bidang konten draft dan menghapus bidang opsional yang tidak disertakan template. Mengedit dunia tersimpan memperbarui definisi untuk sesi baru; sesi yang telah dimulai mempertahankan snapshot awal. Perubahan draft harus disimpan sebelum **Mulai sesi baru** aktif di Editor; sesi yang sudah ada dapat dilanjutkan tanpa mengubah progresnya.
-
-Di **Buat dunia**, masukkan premis dan, jika perlu, arahan tambahan. Pilih **Emergent**, **Guided**, atau **Directed**, lalu buat dan tinjau draft sebelum membukanya di editor. Tujuan dan tonggak merupakan arahan naratif, bukan kewajiban pemain. Membuat ulang draft tidak menyimpan dunia atau mengubah sesi yang sudah ada. Premis, mode, dan arahan tersimpan bersama snapshot skenario setelah dunia disimpan dan sesi dimulai.
-
-Seed **Emergent** tidak memiliki tujuan atau tonggak terencana. Saat membaca template atau save lama, aplikasi mengabaikan tujuan dan tonggak yang tersimpan pada seed Emergent.
-
-Pembuatan draft memakai profil AI default atau provider dan model default yang dikonfigurasi di server. Setiap generasi mengirim satu permintaan provider, dengan batas 8.192 token output dan waktu 45 detik. Penggunaan dan biaya generasi draft belum dicatat dalam ledger AI.
-
-Untuk request OpenRouter `google/gemini-*`, provider dipin ke `google-ai-studio` tanpa fallback agar signature reasoning tetap pada endpoint yang sama selama lanjutan tool. Jika endpoint itu tidak tersedia, run gagal alih-alih berpindah ke provider Google lain.
-
-Uji koneksi memakai prompt singkat yang independen dari prompt narrator dan tidak memvalidasi ukuran context cerita. Prompt narrator terhitung dalam batas input narrator 512.000 karakter dan sekitar 128.000 token; katalog id/nama relasi selalu dikirim agar target `RELATIONSHIP_CHANGE` valid, nilai relasi hanya dikirim untuk lawan bicara aktif, sedangkan detail NPC lain tersedia lewat tool. Jika context wajib masih terlalu besar, run berhenti sebelum memanggil provider dan menampilkan `CONTEXT_TOO_LARGE` beserta ukuran aktual dan batasnya, tanpa mengubah save. Mengubah prompt dapat memengaruhi perilaku narrator, tetapi engine dan API tetap memvalidasi perubahan state secara deterministik. Kegagalan run yang tak terduga mencatat ID session/run, jenis aksi, provider/model jika tersedia, tipe/kode error, dan status HTTP di terminal backend tanpa mencatat prompt, isi respons, atau credential. Restart backend setelah perubahan kode server; server development tidak memuat ulang handler yang sudah berjalan.
-
-Langkah tool dibatasi 4.096 token output; jawaban akhir dan perbaikan memakai 8.192 token karena provider Gemini menghitung reasoning tersembunyi di dalam batas output. Jalur tool-heavy yang gagal dapat memakai satu permintaan perbaikan keempat. Batas ini berlaku per permintaan, bukan sebagai batas token agregat atau biaya provider.
-
-### Runtime agen dan cache konteks
-
-Narator dijalankan melalui modul internal di `server/agent/`. `context.ts` membangun konteks dan memisahkan snapshot stabil (game termasuk katalog id/nama relasi, scenario, player) dari konteks dinamis (aksi, state, history, lore terpilih); `knowledge.ts` memuat history, peta, lore, dan ringkasan dari SQLite; `harness.ts` memiliki empat tool tetap serta validasi domain; `runtime.ts` menegakkan batas 60 detik, tiga panggilan model awal, dan batas keras empat permintaan provider per run; perbaikan memakai sisa anggaran (maksimal dua) dan tidak pernah membawa tool. Pada panggilan terakhir rangkaian awal definisi tool dihapus dari request (bukan hanya `tool_choice: none`) karena provider seperti Google AI Studio tetap memanggil tool saat `tool_choice` diabaikan dalam lanjutan tool, sehingga jawaban akhir tetap dihasilkan. Penolakan setelah anggaran habis tidak memanggil permintaan kelima dan pesan `AI_RESPONSE_INVALID` menyertakan alasan validasi terakhir. Jalur lain tetap maksimal tiga permintaan. Run `opening` membuang `effects` dan `world` sebelum validasi lokal dan tidak menerapkan proposal state. Schema khusus opening juga membuang kedua bidang itu pada structured output. Narasi, pilihan, dan bidang lainnya tetap harus valid; proposal quest bukan null ditolak di luar turn. Run `turn` tetap menolak efek tidak valid. Respons yang ditolak setelah perbaikan dilaporkan sebagai `AI_RESPONSE_INVALID` dengan pesan yang hanya menyebut perbaikan bila perbaikan itu benar-benar dijalankan, dan alasan `output_limit` atau `invalid` mengikuti hasil percobaan terakhir. `gemini-cache.ts` mengelola cache eksplisit Google; permintaan jawaban akhir tanpa tool dikirim uncached agar tidak membuat resource cache kedua, sedangkan permintaan perbaikan tidak memakai cache eksplisit. Tool tetap dieksekusi lokal dan tidak pernah menulis langsung ke database.
-
-Batas waktu narrator menghasilkan `AI_TIMEOUT` dengan anjuran mencoba lagi. Respons yang datang setelah deadline tidak mengubah gameplay. Jika sinyal sudah dibatalkan sebelum run dimulai, pembatalan asli tetap diteruskan. Deadline bersifat kooperatif dan tidak membatasi total tagihan provider.
-
-Gemini dan OpenRouter meminta structured output; profil OpenAI-compatible memakai teks legacy. Jawaban structured memakai objek hasil SDK, lalu divalidasi secara lokal dan secara semantik. Jika objek tidak tersedia atau gagal dibuat, runtime meminta perbaikan dalam batas run, bukan mengambil JSON dari teks respons. Schema opening berbeda dari schema respons turn karena membuang `effects` dan `world`. Instruksi narrator tetap menyertakan schema JSON respons, termasuk untuk prompt kustom, fallback, dan perbaikan. Schema menambah ukuran konteks dan tidak menjamin respons valid.
-
-Penolakan schema-format HTTP 400/422 dapat memicu satu fallback tanpa schema pada permintaan pertama sebelum tool berjalan, tanpa mengganti provider atau model. Untuk Gemini langsung, respons HTTP 400 `INVALID_ARGUMENT` generik dengan bentuk persis yang teramati juga dapat memicu fallback itu. Respons generik tidak membuktikan penyebabnya; jika fallback gagal, run tetap gagal. Error kredensial yang menyertakan detail tidak memicu fallback ini. Fallback ditandai `legacy_fallback`, memakai parser teks dan validasi lokal serta domain yang sama, dan menghabiskan anggaran permintaan yang sama. Trace mencatat mode, klasifikasi validasi dan hasil run; klasifikasi percobaan provider mencakup `provider_incompatible` untuk penolakan yang memicu fallback. Cakupan ledger dan kompatibilitas provider aktual masih memerlukan verifikasi. Check hanya tersedia melalui native tool `run_check` pada turn; bentuk JSON `requiresCheck`/`check_request` tidak didukung.
-
-Reasoning diatur dari **Settings → AI → Reasoning model** (Aktif/Nonaktif) tanpa mengedit `.env` manual. Pilihan ini server-global: `GET /api/ai/reasoning` mengembalikan nilai efektif dan `PUT /api/ai/reasoning` hanya menerima `{ "enabled": boolean }`, lalu menyimpan `FWORLD_AI_REASONING=on` atau `off` di file `.env` backend dan menerapkannya ke proses yang berjalan sehingga run berikutnya memakainya, termasuk permintaan perbaikan. Pengaturan ini tidak mengubah profil AI, model, maupun system prompt sesi. Nilai `off` meminta reasoning serendah yang didukung provider: Gemini 2.5 Flash langsung memakai `thinkingBudget: 0`, Gemini 3 Flash memakai `thinkingLevel` minimal atau low sesuai model, dan Gemini 3 Pro memakai low. Via OpenRouter, Gemini 3 dan GLM-5.3 memakai level rendah yang didukung, Gemini 2.5 Pro tetap memakai default, sedangkan model lainnya menerima permintaan reasoning nonaktif. Ini bukan jaminan model berhenti berpikir: Gemini 3 dan GLM-5.3 tetap melakukan reasoning; Gemini 2.5 Pro, model yang tidak dikenali, dan provider custom (OpenAI-compatible) dapat tetap memakai default. Tanpa nilai, reasoning tetap aktif. Karena `node --env-file` tidak menimpa variabel yang sudah ada, `FWORLD_AI_REASONING` yang diekspor di environment proses tetap menang saat server dimulai ulang; hapus ekspor itu bila ingin nilai tersimpan dari Settings yang berlaku.
-
-Environment `FWORLD_GEMINI_SAFETY=off` mengirim `safetySettings` `BLOCK_NONE` untuk empat kategori yang bisa diatur (harassment, hate speech, sexually explicit, dangerous content) pada provider `gemini` langsung; `HARM_CATEGORY_CIVIC_INTEGRITY` tidak diikutkan karena tidak bisa dimatikan. Ini tidak berlaku untuk model Gemini via OpenRouter, dan blokir kebijakan seperti `PROHIBITED_CONTENT` tetap bisa muncul.
-
-Cache eksplisit hanya aktif jika environment server `FWORLD_GEMINI_CONTEXT_CACHE=explicit`; nilai kosong atau `off` memakai jalur uncached. Hanya model Gemini 2.5/3 langsung yang memenuhi syarat. Resource memakai TTL 300 detik tanpa perpanjangan, handle hanya disimpan di memori proses dan tidak masuk SQLite, save, atau backup, dan maksimal 32 resource aktif per proses. Penolakan pembuatan cache 400/404 dicatat sementara sebagai bypass; kegagalan cache lain menghentikan run dengan `CONTEXT_CACHE_UNAVAILABLE`. Dua ronde tool memakai satu resource; permintaan jawaban akhir tanpa tool sengaja melewati cache dengan alasan `final_answer` agar konfigurasi tool yang berubah tidak membuat resource kedua, dan permintaan perbaikan juga uncached. Trade-off-nya, token input untuk permintaan akhir dan perbaikan tidak mendapat penghematan cache. Respons provider yang dilaporkan tetap menjadi sumber token cache dan reasoning; cache implisit provider tidak dimatikan saat mode `off`.
-
-Jejak runtime dibatasi 128 event dan disimpan di `context_telemetry.trace_json` tanpa prompt, credential, nama resource, atau handle discovery; setiap penolakan validasi mencatat alasannya (maks. 400 karakter) dan panjang teks yang ditolak. Run `AI_RESPONSE_INVALID` menyimpan alasan penolakan terakhir dan respons terakhir yang ditolak di `turns.error_json` (`detail`, `textSample`). Respons dibatasi 65.536 karakter setelah penyensoran; `textSampleTruncated` menandai pemotongan. Respons dapat memuat cerita pribadi dan termasuk dalam backup SQLite. Credential provider yang digunakan dan pola yang mirip credential disensor menjadi `[redacted]`. Kegagalan lain menyimpan `errorName`, `causeCode`, `statusCode`, pesan error (maks. 300 karakter), dan potongan 800 karakter response body provider bila ada. Blokir konten dari provider dilaporkan sebagai `AI_CONTENT_BLOCKED` beserta saran mengganti model/profil atau mengurangi detail adegan. HTTP 503 dari provider dilaporkan sebagai `AI_PROVIDER_UNAVAILABLE`: coba lagi secara manual nanti atau ganti model/profil jika terus terjadi. Log terminal hanya memuat metadata itu tanpa pesan atau cuplikan cerita. Jejak bukan pengganti status run tersimpan: proposal yang divalidasi belum tentu berhasil di-commit. `npm.cmd run eval` menjalankan verifikasi HTTP terisolasi dan protokol Google offline; hasilnya membuktikan integrasi terhadap fixture, bukan cache cloud, kualitas bahasa, atau penghematan biaya nyata.
-
-Gunakan **Settings → Migrasi data IndexedDB** dari origin canonical untuk mengunduh atau mentransfer data lama. Transfer memvalidasi seluruh store, memakai Web Lock, memverifikasi read-back, dan membiarkan IndexedDB lama utuh. Gunakan **Backup backend** untuk backup/pemulihan SQLite. Menghapus cerita menghapus seluruh sesi dan riwayatnya setelah konfirmasi; penghapusan ditolak saat run AI masih aktif. Restore save JSON v1 membuat salinan dengan ID baru; template JSON tetap di alur Create Game.
-
-## NPC dalam sesi
-
-Jika ingin cerita dimulai tanpa NPC, hapus NPC awal di **Editor** sebelum memulai session. Saat karakter player berinteraksi langsung dengan orang baru, narrator dapat mendaftarkannya sebagai NPC pada sesi itu. Sekadar menyebut atau melihat orang tidak cukup untuk membuat NPC.
-
-NPC yang didaftarkan tersimpan bersama sesi dan tidak mengubah template game. Mereka dapat muncul lagi dalam cerita dan tercakup dalam ekspor serta pemulihan save. Tab **Orang** menampilkan karakter yang hadir di adegan saat ini.
-
-NPC yang terikat lokasi hanya hadir di lokasi itu. Pemain yang kembali ke lokasi tersebut menemui NPC itu lagi, kecuali kehadirannya pernah disetel eksplisit absen. Pada turn perjalanan, sapaan langsung kepada NPC di lokasi tujuan sudah dihitung sebagai interaksi di tujuan; sekadar menyebut nama tetap tidak membuka detail atau pengetahuan pribadinya. Efek `NPC_PRESENCE` yang menandai hadir mengikat NPC ke lokasi adegan saat itu, sehingga narator dapat memunculkannya kembali setelah perpindahan lokasi. Untuk itu narator menerima daftar identitas publik (nama dan ID) NPC yang pernah ditemui tetapi sedang di luar adegan; daftar ini tidak memuat detail, pengetahuan pribadi, relasi, atau lokasi, dan tidak membuka tool detail NPC. Instruksi sistem dari server menjelaskan bahwa daftar itu hanya identitas: nama yang disebut tidak membuat NPC hadir, dan `NPC_PRESENCE` `present: true` hanya dikeluarkan bila cerita benar-benar membawa NPC itu masuk ke adegan. Tanpa efek itu, NPC yang tetap terikat di lokasi lain tidak otomatis hadir hanya karena namanya disebut.
-
-Kematian NPC disimpan terpisah dari kehadiran. NPC mati tidak dapat hadir atau menjadi pemberi quest sampai transisi hidup kembali diterapkan. Narator mengusulkan transisi melalui efek terstruktur; engine memvalidasinya sebelum commit. Teks narasi saja tidak mengubah status.
-
-Pada sesi tanpa peta, NPC yang secara eksplisit ditandai absen tidak termasuk peserta adegan dan tidak dapat menjadi pemberi quest. Jika kehadiran tidak ditentukan, perilaku lama tetap berlaku. Setelah kembalinya NPC di-commit, NPC tersebut dapat menjadi pemberi quest pada turn berikutnya.
-
-Quest dapat memakai event interaksi NPC yang dipilih server dan perubahan flag yang telah diterapkan. Signal flag memakai `flag:<id>:true` atau `flag:<id>:false`; ID yang tidak memenuhi batas signal memakai `flag-sha256:<digest>:<nilai>`. Satu run dibatasi 256 signal. Catatan quest yang sudah di-commit dapat ditemukan melalui pencarian memori sesuai akses sesi dan penerima.
-
-Definisi stage quest dapat memakai daftar ID opsional `excludesStageIds` untuk menyatakan stage yang saling meniadakan. Konflik berlaku dua arah meskipun hanya satu stage mencantumkan stage lain. Ketika sebuah stage selesai, stage yang berkonflik dan belum selesai menjadi `skipped`. Jika beberapa stage yang berkonflik memenuhi syarat dalam evaluasi yang sama, urutan stage dalam definisi menentukan stage yang selesai lebih dahulu. Definisi lama tanpa `excludesStageIds` tidak mendapat aturan eksklusi stage baru.
-
-## Format cerita
-
-Pesan narator dan NPC mendukung Markdown untuk paragraf, heading, penekanan, daftar, kutipan, kode, dan tautan. HTML mentah tidak dirender; gambar Markdown hanya menampilkan teks alternatif dan tidak mengambil gambar eksternal. Narasi tampil italic kuning pada panel gelap; teks di antara tanda kutip ganda tampil normal. Pesan pemain dan event sistem tetap teks biasa.
-
-## Format lorebook dan save
-
-SQLite memakai schema v13, termasuk tabel `world_events` untuk event run yang di-commit dan kolom diagnostik ledger `ai_requests`. Database versi sebelumnya dimigrasikan saat dibuka; receipt `session_start_requests` lama dipertahankan. Receipt lama tanpa hasil tersimpan tidak dapat diputar ulang dan menghasilkan `START_RECEIPT_UNAVAILABLE`, bukan membuat sesi baru. Tabel schema yang hilang dapat dibuat ulang, tetapi isinya tidak dipulihkan. Indeks pencarian turunan dibangun ulang dari data yang masih ada.
-
-Permintaan mulai sesi memakai ID permintaan dan fingerprint input. Server menyimpan sesi dan receipt dalam transaksi yang sama; pengulangan dengan ID dan input yang sama mengembalikan hasil tersimpan. ID yang sama dengan input berbeda ditolak. Jika sesi dihapus, hasil receipt tidak lagi tersedia dan pengulangan ditolak. Untuk sesi dari cerita tersimpan, browser menyimpan ID dan digest SHA-256 input yang belum dipastikan di `localStorage`, bukan isi input. Coba lagi dengan pilihan yang sama setelah respons hilang, termasuk setelah menutup tab. Jika pilihan berubah, browser meminta konfirmasi sebelum mengabaikan permintaan lama; tindakan itu dapat membuat sesi baru.
-
-Gunakan origin aman canonical `http://127.0.0.1:5173` dan browser dengan Web Locks, Web Crypto, serta penyimpanan situs yang tersedia. Data browser terikat ke origin; menghapus data situs atau berganti origin menghilangkan ID pending dan dapat menyebabkan sesi duplikat saat mencoba lagi. Jika pembersihan data pending gagal setelah operasi berhasil, hapus data situs secara manual.
-
-Backup backend adalah salinan SQLite, bukan export save JSON portabel. Restore memvalidasi dan memigrasikan salinan staging sebelum mengganti database aktif. Backup mencakup receipt, pack lore, indeks, pin session, history, ringkasan cerita, telemetri konteks, metadata profil AI, binding session, dan data quest. Credential provider berada di luar backup. Memulihkan backup yang dibuat sebelum suatu permintaan menghilangkan riwayat deduplikasi permintaan tersebut; retry setelah restore dapat membuat sesi baru. Periksa sesi dan cadangan sebelum mengulangi permintaan yang hasilnya belum pasti.
-
-`examples/lorebook-prontera.json` adalah pack kecil dengan 21 entri berprosa asli, berlisensi CC0-1.0. `examples/lorebook-game.json` adalah template playable yang merujuk versi pack tersebut. Artikel lore tidak otomatis menjadi NPC playable, item inventory, atau effects. Pemetaan memakai `metadata.actorId` atau `metadata.itemId` yang harus menunjuk definisi game.
-
-Pack memakai `format: "fworld-lorebook"` dan `version: 1`. Header `pack` memiliki `id`, versi publikasi numerik, dan nama. Setiap entri memiliki ID ber-namespace, jenis, nama/alias, summary, body, tags, visibility, metadata, serta provenance. Links memakai ID entri yang sama. `CONNECTED_TO` sudah bidirectional; jangan menambahkan pasangan reverse yang sama. Parent lore boleh menunjuk region atau world tanpa menjadikannya tujuan perjalanan.
-
-Simpan sumber, lisensi, revisi, canon, dan era pada provenance. Gunakan konten asli atau sumber yang izinnya sudah diperiksa. Field lisensi mencatat atribusi, bukan memverifikasi hak penggunaan. Jangan memasukkan credential, executable HTML, atau artikel pihak ketiga tanpa izin.
-
-Import JSON lorebook dibatasi 8 MiB, 5.000 entri, dan 20.000 links. Batas request HTTP juga mencakup envelope JSON. Dry-run hanya memvalidasi. Publikasi bersifat atomic dan versi yang sudah terbit tidak dapat diubah. Import ulang konten identik bersifat idempotent; revisi konten memerlukan nomor versi baru. Tidak ada crawler, wiki ingestion, atau CLI corpus besar.
-
-Di **Editor**, jalankan dry-run pada file JSON, terbitkan versi, lalu ikat versi itu ke game. Pencarian dan preview menampilkan entri sesuai lokasi. Turn narator menggabungkan lore lokal dengan hasil yang cocok dengan aksi sebelum menerapkan batas konteks. Lore ber-metadata `actorId` hanya tersedia saat NPC cocok menjadi principal narator, kecuali entri discovery yang sudah ditemukan. Untuk entri discovery yang belum ditemukan, model menerima ID acak sementara, bukan isi lore. Isi lengkap baru dikirim pada pemanggilan narator berikutnya setelah `DISCOVER_LORE` berhasil di-commit.
-
-Game dan session mengikat `{packId, version}` secara tepat. Session menyimpan pin versi dan peta lokasi saat mulai; perubahan template tidak mengganti pin session aktif. Export dengan event dunia memakai `fworld-save` v4 dan dapat menyertakan data quest. Tanpa event dunia, save dengan data quest memakai v3. Save lama v1 tanpa lore dan v2 dengan lore tetap dapat diimpor, demikian juga v3. Manifest `loreDependencies` berisi versi serta digest, bukan body seluruh pack.
-
-Save JSON dapat diedit dan dipindahkan antarinstalasi. Validasi memeriksa konsistensi data dan referensi yang tersedia, bukan membuktikan asal riwayat atau mencegah perubahan yang dibuat secara sengaja. Riwayat quest lama yang tidak memiliki bukti replay lengkap ditandai `legacy-incomplete`. Bagian event dunia v4 juga ditandai `legacy-incomplete`; tanda ini tidak menjamin cakupan riwayat lengkap.
-Bukti replay quest baru menyertakan keadaan sebelum aksi dari session yang tersimpan. Identitas fakta yang pernah tercatat tetap dapat dirujuk setelah fakta dihapus, sementara kondisi keberadaan memakai keadaan saat ini. Jika identitas hanya didukung saksi tanpa riwayat sebelumnya, cakupan replay ditandai `legacy-incomplete`; bukti dalam save yang dapat diedit tidak membuktikan asalnya.
-Awal replay quest, dengan atau tanpa opening yang tervalidasi, harus cocok dengan keadaan awal yang direkonstruksi. Jika definisi berubah pada turn pertama (misalnya NPC baru terdaftar) dan definisi awal tidak tersedia, atau bukti lain tidak cocok, cakupan tetap `legacy-incomplete`.
-
-Untuk memindahkan save yang memakai lore, pindahkan juga export JSON setiap versi pack. Install pack terlebih dahulu, lalu restore save. `LORE_DEPENDENCY_MISSING` berarti versi belum tersedia; ketidakcocokan digest ditolak tanpa menulis sebagian save. Jangan mengganti versi yang hilang dengan versi terbaru.
-
-## Perintah
-
-| Tujuan                    | Perintah                 |
-| ------------------------- | ------------------------ |
-| Setup                     | `npm.cmd run setup`      |
-| Frontend development      | `npm.cmd run dev`        |
-| Backend development       | `npm.cmd run dev:server` |
-| Typecheck dan format      | `npm.cmd run check`      |
-| Tes                       | `npm.cmd test`           |
-| Verifikasi offline        | `npm.cmd run eval`       |
-| Build frontend + server   | `npm.cmd run build`      |
-| Jalankan build lokal      | `npm.cmd run start`      |
-| Seluruh pemeriksaan lokal | `npm.cmd run doctor`     |
-
-`npm.cmd run doctor` menjalankan typecheck client/server, pemeriksaan format, seluruh tes, serta build frontend dan server. `node:sqlite` pada Node 24.13.x masih mengeluarkan peringatan experimental dari runtime.
-
-## Panduan agen
-
-[AGENTS.md](AGENTS.md) memuat aturan workspace. [.harness/manifest.json](.harness/manifest.json) mencatat capability dan evidence yang tersedia. [implementation_plan.md](implementation_plan.md) adalah catatan historis implementasi UI browser-only; gunakan [backend_agent_Implementation_plan.md](backend_agent_Implementation_plan.md) untuk scope dan acceptance saat ini.
+- **chndranndr** — [github.com/chndranndr/forge-world-rpg](https://github.com/chndranndr/forge-world-rpg)

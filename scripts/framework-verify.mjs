@@ -345,7 +345,7 @@ async function run() {
 
   const health = await requestJson("GET", "/api/health");
   expectStatus(health, [200], "Health");
-  assert.equal(health.body.schemaVersion, 13);
+  assert.equal(health.body.schemaVersion, 14);
 
   const gameDefinition = definition();
   const createdGame = await requestJson("POST", "/api/games", {

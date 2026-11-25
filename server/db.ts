@@ -26,6 +26,48 @@ import {
 } from "../shared/world-events.js";
 
 import {
+  exportNarrativeDirector,
+  ensureNarrativeDirectorStorage,
+  getNarrativeDirectorState,
+  importNarrativeDirector,
+  listNarrativeDirectorRuns,
+  recordNarrativeDirectorRun,
+  saveNarrativeDirectorState,
+} from "./narrative-director-storage.js";
+import {
+  appendMemoryNotes,
+  ensureMemoryStorage,
+  exportEpisodicMemory,
+  getMemoryCompressionSummary,
+  importEpisodicMemory,
+  listMemoryCompressionRuns,
+  recallMemory,
+  supersedeConflictingWorldNotes,
+  supersedeMemoryNote,
+  wakeMemory,
+  zoomMemory,
+  type MemoryCompressionRunRecord,
+  type MemoryRecallHit,
+} from "./memory-storage.js";
+import {
+  MAX_OPTMEM_RETRY_ATTEMPTS,
+  rebuildMemoryTreeForSession,
+  reconcileMemoryTreeForSession,
+  recoverStaleMemoryOutbox,
+  scheduleMemoryReconcile,
+  type ReconcileMemoryOptions,
+} from "./memory-maintenance.js";
+import type {
+  DirectorRunTelemetry,
+  NarrativeDirectorState,
+} from "../shared/narrative-director.js";
+import {
+  extractSalientMemoryNotes,
+  type MemoryCompressionSummary,
+  type MemoryWakeEntry,
+  type MemoryZoomResult,
+} from "../shared/optmem.js";
+import {
   appendQuestRecords,
   ensureQuestStorage,
   exportQuestRecords,
@@ -93,7 +135,7 @@ import {
 
 export { ImportError } from "../shared/validation.js";
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 const DOCUMENT_LIMIT = 2 * 1024 * 1024;
 const TRANSFER_LIMIT = 32 * 1024 * 1024;
 const ID_LIMIT = 256;
@@ -111,6 +153,8 @@ const AI_KINDS = new Set([
   "choices",
   "connection_test",
   "world_seed",
+  "narrative_director",
+  "memory_compress",
 ]);
 const AI_STATUSES = new Set(["running", "succeeded", "failed", "unknown"]);
 const AI_PHASES = new Set(["initial", "repair"]);
@@ -250,7 +294,14 @@ export interface AiRequestRecord {
   id: string;
   sessionId: string | null;
   requestId: string | null;
-  kind: "turn" | "opening" | "choices" | "connection_test" | "world_seed";
+  kind:
+    | "turn"
+    | "opening"
+    | "choices"
+    | "connection_test"
+    | "world_seed"
+    | "narrative_director"
+    | "memory_compress";
   attempt: number;
   provider: AiConfig["provider"];
   model: string;
@@ -265,6 +316,14 @@ export interface AiRequestRecord {
   runOutcome: "accepted" | "failed" | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface UsageKindBreakdown {
+  requests: number;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+  latencyMs: number | null;
 }
 
 export interface UsageSummary {
@@ -282,6 +341,7 @@ export interface UsageSummary {
   reasoningTokens: number | null;
   unknownUsageRequests: number;
   latencyMs: number | null;
+  byKind?: Record<string, UsageKindBreakdown>;
 }
 
 export interface MigrationReceipt {
@@ -319,6 +379,15 @@ export type MemoryResult =
       role: Message["role"];
       speakerId?: string;
       excerpt: string;
+      createdAt: string;
+    }
+  | {
+      kind: "episodic";
+      id: string;
+      excerpt: string;
+      visibility: "public" | "private";
+      knownBy: string[];
+      sequence: number;
       createdAt: string;
     };
 
@@ -2212,6 +2281,7 @@ export class GameDatabase {
           "UPDATE ai_requests SET status = 'unknown', updated_at = ? WHERE status = 'running'",
         )
         .run(now());
+      recoverStaleMemoryOutbox(this.#db);
     });
     this.#scheduleSummaryMaintenance();
   }
@@ -2259,6 +2329,17 @@ export class GameDatabase {
     if (version >= 10) names.push("session_start_requests");
     if (version >= 11) names.push("session_start_results");
     if (version >= 12) names.push("world_events");
+    if (version >= 14) {
+      names.push(
+        "narrative_director_state",
+        "narrative_director_runs",
+        "memory_notes",
+        "memory_note_supersessions",
+        "memory_tree_nodes",
+        "memory_compression_outbox",
+        "memory_compression_runs",
+      );
+    }
     return names.filter((name) => !existing.has(name));
   }
 
@@ -2345,7 +2426,7 @@ export class GameDatabase {
         id TEXT PRIMARY KEY NOT NULL,
         session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
         request_id TEXT,
-        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed')),
+        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed','narrative_director','memory_compress')),
         attempt INTEGER NOT NULL CHECK (attempt > 0),
         provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
         model TEXT NOT NULL,
@@ -2802,7 +2883,9 @@ export class GameDatabase {
     if (
       !table ||
       (String(table.sql).includes("'custom'") &&
-        String(table.sql).includes("'world_seed'"))
+        String(table.sql).includes("'world_seed'") &&
+        String(table.sql).includes("'narrative_director'") &&
+        String(table.sql).includes("'memory_compress'"))
     ) {
       return;
     }
@@ -2815,7 +2898,7 @@ export class GameDatabase {
         id TEXT PRIMARY KEY NOT NULL,
         session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
         request_id TEXT,
-        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed')),
+        kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed','narrative_director','memory_compress')),
         attempt INTEGER NOT NULL CHECK (attempt > 0),
         provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
         model TEXT NOT NULL,
@@ -2889,6 +2972,72 @@ export class GameDatabase {
     }
   }
 
+  #ensureV14Schema(): void {
+    const table = this.#db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ai_requests'",
+      )
+      .get() as SqlRow | undefined;
+    if (
+      table &&
+      (!String(table.sql).includes("'narrative_director'") ||
+        !String(table.sql).includes("'memory_compress'"))
+    ) {
+      this.#db.exec(`
+        ALTER TABLE ai_requests RENAME TO ai_requests_schema_v13;
+        DROP INDEX IF EXISTS ai_usage_by_session;
+        DROP INDEX IF EXISTS ai_usage_by_run;
+        DROP INDEX IF EXISTS ai_attempt_once;
+        CREATE TABLE ai_requests (
+          id TEXT PRIMARY KEY NOT NULL,
+          session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
+          request_id TEXT,
+          kind TEXT NOT NULL CHECK (kind IN ('turn','opening','choices','connection_test','world_seed','narrative_director','memory_compress')),
+          attempt INTEGER NOT NULL CHECK (attempt > 0),
+          provider TEXT NOT NULL CHECK (provider IN ('gemini','openrouter','custom')),
+          model TEXT NOT NULL,
+          phase TEXT CHECK (phase IS NULL OR phase IN ('initial','repair')),
+          output_mode TEXT CHECK (output_mode IS NULL OR output_mode IN ('structured','legacy','legacy_fallback')),
+          input_tokens INTEGER CHECK (input_tokens IS NULL OR input_tokens >= 0),
+          output_tokens INTEGER CHECK (output_tokens IS NULL OR output_tokens >= 0),
+          total_tokens INTEGER CHECK (total_tokens IS NULL OR total_tokens >= 0),
+          cached_input_tokens INTEGER CHECK (cached_input_tokens IS NULL OR cached_input_tokens >= 0),
+          reasoning_tokens INTEGER CHECK (reasoning_tokens IS NULL OR reasoning_tokens >= 0),
+          status TEXT NOT NULL CHECK (status IN ('running','succeeded','failed','unknown')),
+          latency_ms INTEGER CHECK (latency_ms IS NULL OR latency_ms >= 0),
+          finish_reason TEXT,
+          schema_error_category TEXT,
+          tool_error_category TEXT,
+          run_outcome TEXT CHECK (run_outcome IS NULL OR run_outcome IN ('accepted','failed')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        ) STRICT;
+        INSERT INTO ai_requests (
+          id, session_id, request_id, kind, attempt, provider, model,
+          phase, output_mode, input_tokens, output_tokens, total_tokens,
+          cached_input_tokens, reasoning_tokens, status, latency_ms, finish_reason,
+          schema_error_category, tool_error_category, run_outcome, created_at, updated_at
+        )
+        SELECT
+          id, session_id, request_id, kind, attempt, provider, model,
+          phase, output_mode, input_tokens, output_tokens, total_tokens,
+          cached_input_tokens, reasoning_tokens, status, latency_ms, finish_reason,
+          schema_error_category, tool_error_category, run_outcome, created_at, updated_at
+        FROM ai_requests_schema_v13;
+        DROP TABLE ai_requests_schema_v13;
+        CREATE INDEX IF NOT EXISTS ai_usage_by_session
+          ON ai_requests(session_id, created_at);
+        CREATE INDEX IF NOT EXISTS ai_usage_by_run
+          ON ai_requests(session_id, request_id, attempt);
+        CREATE UNIQUE INDEX IF NOT EXISTS ai_attempt_once
+          ON ai_requests(session_id, request_id, kind, attempt)
+          WHERE request_id IS NOT NULL;
+      `);
+    }
+    ensureNarrativeDirectorStorage(this.#db);
+    ensureMemoryStorage(this.#db);
+  }
+
   #migrate(): void {
     const version = Number(
       (this.#db.prepare("PRAGMA user_version").get() as SqlRow).user_version,
@@ -2913,6 +3062,7 @@ export class GameDatabase {
       version !== 10 &&
       version !== 11 &&
       version !== 12 &&
+      version !== 13 &&
       version !== SCHEMA_VERSION
     ) {
       throw new DatabaseError(
@@ -2956,6 +3106,7 @@ export class GameDatabase {
       `);
       this.#ensureAiRequestProviderCheck();
       this.#ensureV13Schema();
+      this.#ensureV14Schema();
       const initializeQuestState = this.#db.prepare(
         "UPDATE sessions SET quest_state_json = ? WHERE id = ? AND quest_state_json IS NULL",
       );
@@ -3038,6 +3189,22 @@ export class GameDatabase {
           failed = true;
         }
       }
+      const pendingOptMem = this.#db
+        .prepare(
+          `SELECT DISTINCT session_id FROM memory_compression_outbox
+           WHERE status = 'pending' OR (status = 'failed' AND attempts < ?)
+           ORDER BY updated_at DESC, session_id LIMIT 8`,
+        )
+        .all(MAX_OPTMEM_RETRY_ATTEMPTS) as SqlRow[];
+      for (const row of pendingOptMem) {
+        try {
+          void scheduleMemoryReconcile(this.#db, String(row.session_id), {
+            maxMerges: 16,
+          }).catch(() => {});
+        } catch {
+          failed = true;
+        }
+      }
     } catch {
       failed = true;
     } finally {
@@ -3055,7 +3222,12 @@ export class GameDatabase {
                LEFT JOIN story_summary_cursors c ON c.session_id = s.id
                WHERE s.next_sequence > COALESCE(c.next_sequence, 0) LIMIT 1`,
             )
-            .get(),
+            .get() ||
+          this.#db
+            .prepare(
+              "SELECT 1 AS found FROM memory_compression_outbox WHERE status = 'pending' OR (status = 'failed' AND attempts < ?) LIMIT 1",
+            )
+            .get(MAX_OPTMEM_RETRY_ATTEMPTS),
         );
       } catch {
         this.#scheduleSummaryMaintenance(SUMMARY_IDLE_RETRY_MS);
@@ -6178,6 +6350,27 @@ export class GameDatabase {
         throw new ConflictError("Session revision berubah.");
       }
       for (const message of messages) this.#insertMessage(message);
+      const salientNotes = extractSalientMemoryNotes({
+        sessionId,
+        previousState: current.state,
+        nextState: state,
+        game: definitionSnapshot,
+        messages,
+        questMemoryNotes: questCommit?.appendInput.memoryNotes ?? [],
+        questEvents: questCommit?.appendInput.eventRecords ?? [],
+        worldEventId: worldEvent.eventId,
+        occurredAt: updated.updatedAt,
+      });
+      if (salientNotes.length > 0) {
+        const insertedNotes = appendMemoryNotes(
+          this.#db,
+          sessionId,
+          salientNotes,
+        );
+        if (insertedNotes.length > 0) {
+          supersedeConflictingWorldNotes(this.#db, sessionId, insertedNotes);
+        }
+      }
       const updateRun = this.#db
         .prepare(
           `UPDATE turns SET status = 'committed', result_json = ?, error_json = NULL,
@@ -6220,7 +6413,12 @@ export class GameDatabase {
     const outputMode = readAiOutputMode(input.outputMode, "outputMode");
     const created = now();
     this.#transaction(() => {
-      if (input.kind !== "connection_test" && input.requestId != null) {
+      if (
+        (input.kind === "turn" ||
+          input.kind === "opening" ||
+          input.kind === "choices") &&
+        input.requestId != null
+      ) {
         if (input.sessionId == null) {
           throw new ValidationError("AI run request membutuhkan sessionId.");
         }
@@ -6507,6 +6705,26 @@ export class GameDatabase {
     }
     const total = (sum: unknown, count: unknown): number | null =>
       Number(count) === 0 ? null : Number(sum);
+    const kindRows = this.#db
+      .prepare(
+        `SELECT kind, COUNT(*) AS requests,
+         SUM(input_tokens) AS input, COUNT(input_tokens) AS input_known,
+         SUM(output_tokens) AS output, COUNT(output_tokens) AS output_known,
+         SUM(total_tokens) AS total, COUNT(total_tokens) AS total_known,
+         SUM(latency_ms) AS latency, COUNT(latency_ms) AS latency_known
+         FROM ai_requests WHERE ${where} GROUP BY kind`,
+      )
+      .all(...params) as SqlRow[];
+    const byKind: Record<string, UsageKindBreakdown> = {};
+    for (const kr of kindRows) {
+      byKind[String(kr.kind)] = {
+        requests: Number(kr.requests ?? 0),
+        inputTokens: total(kr.input, kr.input_known),
+        outputTokens: total(kr.output, kr.output_known),
+        totalTokens: total(kr.total, kr.total_known),
+        latencyMs: total(kr.latency, kr.latency_known),
+      };
+    }
     return {
       requests: Number(row.requests),
       repairs: Number(row.repairs ?? 0),
@@ -6527,6 +6745,7 @@ export class GameDatabase {
       reasoningTokens: total(row.reasoning, row.reasoning_known),
       unknownUsageRequests: Number(row.unknown_usage ?? 0),
       latencyMs: total(row.latency, row.latency_known),
+      byKind,
     };
   }
   saveContextTelemetry(
@@ -6794,6 +7013,28 @@ export class GameDatabase {
         createdAt: message.createdAt,
       });
     }
+    if (results.length < 5 && excerptBytes < 4000) {
+      const existingTexts = new Set(
+        results.map((entry) => entry.excerpt.trim()),
+      );
+      for (const hit of recallMemory(this.#db, sessionId, {
+        audienceId,
+        query,
+        limit: 5 - results.length,
+        maxChars: Math.max(100, 4000 - excerptBytes),
+      })) {
+        if (existingTexts.has(hit.summary.trim())) continue;
+        add({
+          kind: "episodic",
+          id: hit.nodeId,
+          excerpt: hit.summary,
+          visibility: hit.visibility,
+          knownBy: hit.visibility === "private" ? [audienceId] : [],
+          sequence: hit.sourceToSeq,
+          createdAt: session.updatedAt,
+        });
+      }
+    }
     return results;
   }
   compactStory(sessionId: string, rangeSize = 20): number {
@@ -7009,6 +7250,181 @@ export class GameDatabase {
     });
   }
 
+  #resolveMemoryAudience(sessionId: string, audienceId?: string): string {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    if (audienceId === undefined || audienceId === PLAYER_ID) {
+      return PLAYER_ID;
+    }
+    assertId(audienceId, "audienceId");
+    if (!session.definitionSnapshot.npcs.some((npc) => npc.id === audienceId)) {
+      throw new NotFoundError("NPC tidak ditemukan pada session.");
+    }
+    return audienceId;
+  }
+
+  getNarrativeDirectorState(sessionId: string): NarrativeDirectorState {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    return getNarrativeDirectorState(this.#db, sessionId);
+  }
+
+  saveNarrativeDirectorState(state: NarrativeDirectorState): void {
+    assertId(state.sessionId, "session.id");
+    this.#assertOpen();
+    this.#transaction(() => {
+      const session = this.getSession(state.sessionId);
+      if (!session) throw new NotFoundError("Session tidak ditemukan.");
+      saveNarrativeDirectorState(this.#db, state);
+    });
+  }
+
+  recordNarrativeDirectorRun(run: DirectorRunTelemetry): void {
+    assertId(run.sessionId, "session.id");
+    this.#assertOpen();
+    this.#transaction(() => {
+      const session = this.getSession(run.sessionId);
+      if (!session) throw new NotFoundError("Session tidak ditemukan.");
+      recordNarrativeDirectorRun(this.#db, run);
+    });
+  }
+
+  listNarrativeDirectorRuns(
+    sessionId: string,
+    limit = 50,
+  ): DirectorRunTelemetry[] {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    return listNarrativeDirectorRuns(this.#db, sessionId, limit);
+  }
+
+  wakeMemory(
+    sessionId: string,
+    options: { audienceId?: string; maxNodes?: number; maxChars?: number } = {},
+  ): MemoryWakeEntry[] {
+    const audienceId = this.#resolveMemoryAudience(
+      sessionId,
+      options.audienceId,
+    );
+    return wakeMemory(this.#db, sessionId, {
+      audienceId,
+      ...(options.maxNodes === undefined ? {} : { maxNodes: options.maxNodes }),
+      ...(options.maxChars === undefined ? {} : { maxChars: options.maxChars }),
+    });
+  }
+
+  recallMemory(
+    sessionId: string,
+    options: {
+      audienceId?: string;
+      query: string;
+      entityIds?: readonly string[];
+      limit?: number;
+      maxChars?: number;
+    },
+  ): MemoryRecallHit[] {
+    const audienceId = this.#resolveMemoryAudience(
+      sessionId,
+      options.audienceId,
+    );
+    return recallMemory(this.#db, sessionId, {
+      audienceId,
+      query: options.query,
+      ...(options.entityIds === undefined
+        ? {}
+        : { entityIds: options.entityIds }),
+      ...(options.limit === undefined ? {} : { limit: options.limit }),
+      ...(options.maxChars === undefined ? {} : { maxChars: options.maxChars }),
+    });
+  }
+
+  zoomMemory(
+    sessionId: string,
+    options: { audienceId?: string; nodeId: string; depth?: number },
+  ): MemoryZoomResult | null {
+    const audienceId = this.#resolveMemoryAudience(
+      sessionId,
+      options.audienceId,
+    );
+    assertId(options.nodeId, "nodeId");
+    return zoomMemory(this.#db, sessionId, {
+      audienceId,
+      nodeId: options.nodeId,
+      ...(options.depth === undefined ? {} : { depth: options.depth }),
+    });
+  }
+
+  supersedeMemoryNote(
+    sessionId: string,
+    noteId: string,
+    supersededByNoteId: string,
+    reason: string,
+  ): void {
+    assertId(sessionId, "session.id");
+    assertId(noteId, "noteId");
+    assertId(supersededByNoteId, "supersededByNoteId");
+    this.#assertOpen();
+    this.#transaction(() => {
+      const session = this.getSession(sessionId);
+      if (!session) throw new NotFoundError("Session tidak ditemukan.");
+      supersedeMemoryNote(
+        this.#db,
+        sessionId,
+        noteId,
+        supersededByNoteId,
+        reason,
+      );
+    });
+    this.#scheduleSummaryMaintenance();
+  }
+
+  async reconcileMemoryTree(
+    sessionId: string,
+    options: ReconcileMemoryOptions = {},
+  ): Promise<{ merged: number; pending: boolean }> {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    return reconcileMemoryTreeForSession(this.#db, sessionId, options);
+  }
+
+  async rebuildMemoryTree(
+    sessionId: string,
+    options: Omit<ReconcileMemoryOptions, "maxMerges"> = {},
+  ): Promise<{ merged: number }> {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    return rebuildMemoryTreeForSession(this.#db, sessionId, options);
+  }
+
+  listMemoryCompressionRuns(
+    sessionId: string,
+    limit = 50,
+  ): MemoryCompressionRunRecord[] {
+    assertId(sessionId, "session.id");
+    this.#assertOpen();
+    const session = this.getSession(sessionId);
+    if (!session) throw new NotFoundError("Session tidak ditemukan.");
+    return listMemoryCompressionRuns(this.#db, sessionId, limit);
+  }
+
+  getMemoryCompressionSummary(
+    sessionId: string,
+    audienceId?: string,
+  ): MemoryCompressionSummary {
+    const resolvedAudience = this.#resolveMemoryAudience(sessionId, audienceId);
+    return getMemoryCompressionSummary(this.#db, sessionId, resolvedAudience);
+  }
+
   getNpcDetails(
     sessionId: string,
     npcId: string,
@@ -7132,13 +7548,10 @@ export class GameDatabase {
       }
       return { ...ref, digest: String(row.digest) };
     });
-    const bundle = createExportBundle(
-      session,
-      messages,
-      now(),
-      dependencies,
-      questData,
-      worldEvents.length === 0
+    const narrativeDirector = exportNarrativeDirector(this.#db, sessionId);
+    const episodicMemory = exportEpisodicMemory(this.#db, sessionId);
+    const exportOptions: Parameters<typeof createExportBundle>[5] = {
+      ...(worldEvents.length === 0
         ? {}
         : {
             worldEvents: {
@@ -7146,7 +7559,17 @@ export class GameDatabase {
               coverage: "legacy-incomplete",
               events: worldEvents,
             },
-          },
+          }),
+      ...(narrativeDirector === undefined ? {} : { narrativeDirector }),
+      ...(episodicMemory === undefined ? {} : { episodicMemory }),
+    };
+    const bundle = createExportBundle(
+      session,
+      messages,
+      now(),
+      dependencies,
+      questData,
+      exportOptions,
     );
     jsonText(bundle, TRANSFER_LIMIT);
     return bundle;
@@ -7461,7 +7884,27 @@ export class GameDatabase {
           );
         }
       }
+      if (prepared.narrativeDirector) {
+        importNarrativeDirector(
+          this.#db,
+          sessionId,
+          prepared.narrativeDirector,
+        );
+      }
+      if (prepared.episodicMemory) {
+        importEpisodicMemory(
+          this.#db,
+          sessionId,
+          prepared.episodicMemory,
+          (oldId) => remapMessageId(oldId, "Episodic memory note"),
+        );
+      }
     });
+    if (prepared.episodicMemory) {
+      void scheduleMemoryReconcile(this.#db, sessionId, {
+        maxMerges: 1024,
+      }).catch(() => {});
+    }
     return { gameId, sessionId };
   }
 
@@ -7756,6 +8199,7 @@ export class GameDatabase {
         version !== 10 &&
         version !== 11 &&
         version !== 12 &&
+        version !== 13 &&
         version !== SCHEMA_VERSION
       ) {
         throw new DatabaseError(
@@ -7793,6 +8237,8 @@ export class GameDatabase {
           for (const session of staged.listSessions(game.id)) {
             staged.getHistory(session.id);
             staged.getQuestSessionState(session.id);
+            staged.getNarrativeDirectorState(session.id);
+            staged.getMemoryCompressionSummary(session.id);
             exportQuestRecords(staged.#db, session.id);
             staged.getWorldMap(session);
             const sessionRefs = parseLoreRefs(session.lorebookRefs ?? []);

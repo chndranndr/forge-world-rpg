@@ -1764,7 +1764,10 @@ test("schema v11 world-event migration preserves start receipts and legacy cover
   const upgraded = new api.GameDatabase(databasePath);
   track(upgraded);
   const inspect = new DatabaseSync(databasePath, { readOnly: true });
-  assert.equal(inspect.prepare("PRAGMA user_version").get().user_version, 13);
+  assert.equal(
+    inspect.prepare("PRAGMA user_version").get().user_version,
+    api.SCHEMA_VERSION,
+  );
   assert.equal(
     inspect
       .prepare(

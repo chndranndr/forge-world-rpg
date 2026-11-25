@@ -31,7 +31,7 @@ import {
   MAX_CONTEXT_CHARS,
   MAX_CONTEXT_TOKENS,
 } from "./context.js";
-import type { MemoryHit, MemorySearch } from "./knowledge.js";
+import type { MemoryHit, MemorySearch, ZoomMemory } from "./knowledge.js";
 import type { AgentValidation } from "./runtime.js";
 import { publicItemEffects } from "../item-projection.js";
 
@@ -47,6 +47,12 @@ const SEARCH_MEMORY_SCHEMA = z
     npcId: z.string().min(1).max(200).nullish(),
   })
   .strict();
+const ZOOM_MEMORY_SCHEMA = z
+  .object({
+    nodeId: z.string().trim().min(1).max(200),
+    depth: z.number().int().min(1).max(4).nullish(),
+  })
+  .strict();
 const NPC_SCHEMA = z.object({ npcId: z.string().min(1).max(200) }).strict();
 const ITEM_SCHEMA = z.object({ itemId: z.string().min(1).max(200) }).strict();
 const CHECK_SCHEMA = z
@@ -59,6 +65,9 @@ const CHECK_SCHEMA = z
   .strict();
 const STRICT_SEARCH_MEMORY_SCHEMA = SEARCH_MEMORY_SCHEMA.extend({
   npcId: z.string().min(1).max(200).nullable(),
+});
+const STRICT_ZOOM_MEMORY_SCHEMA = ZOOM_MEMORY_SCHEMA.extend({
+  depth: z.number().int().min(1).max(4).nullable(),
 });
 const STRICT_CHECK_SCHEMA = CHECK_SCHEMA.extend({
   npcId: z.string().min(1).max(200).nullable(),
@@ -294,9 +303,10 @@ function boundedToolDetail<T>(value: T, kind: string): T {
 export function createNarratorHarness(input: {
   input: NarratorContextInput;
   searchMemory: MemorySearch;
+  zoomMemory?: ZoomMemory;
   signal: AbortSignal;
 }): NarratorHarness {
-  const { searchMemory, signal } = input;
+  const { searchMemory, zoomMemory, signal } = input;
   const session = input.input.session;
   const discoveredLoreIds = new Set(
     session.state.world.discoveredLoreIds ?? [],
@@ -561,6 +571,88 @@ export function createNarratorHarness(input: {
         );
       },
     }),
+    ...(zoomMemory
+      ? {
+          zoom_memory: tool({
+            description:
+              "Drill down into an OptMem episodic summary node to inspect its child nodes and underlying raw memory notes.",
+            inputSchema:
+              session.ai.provider === "gemini"
+                ? STRICT_ZOOM_MEMORY_SCHEMA
+                : ZOOM_MEMORY_SCHEMA,
+            strict: session.ai.provider === "gemini",
+            execute: async (raw) => {
+              signal.throwIfAborted();
+              toolCalls += 1;
+              const parsed = ZOOM_MEMORY_SCHEMA.parse(raw);
+              const zoomed = zoomMemory(
+                parsed.nodeId,
+                parsed.depth ?? undefined,
+              );
+              signal.throwIfAborted();
+              if (!zoomed) {
+                throw new ToolRejectedError(
+                  "Memory node tidak ditemukan atau di luar cakupan akses.",
+                );
+              }
+              const audience = principalNpcId ?? "player";
+              const isVisible = (entry: {
+                visibility: "public" | "private";
+                knownBy: string[];
+              }) =>
+                entry.visibility === "public" ||
+                entry.knownBy.includes(audience);
+              if (!isVisible(zoomed.node)) {
+                throw new ToolRejectedError(
+                  "Memory node di luar cakupan akses principal.",
+                );
+              }
+              const payload = {
+                node: {
+                  nodeId: zoomed.node.id,
+                  level: zoomed.node.level,
+                  sourceFromSeq: zoomed.node.sourceFromSeq,
+                  sourceToSeq: zoomed.node.sourceToSeq,
+                  summary: zoomed.node.summary.slice(0, 600),
+                },
+                children: zoomed.children
+                  .filter(isVisible)
+                  .slice(0, 8)
+                  .map((child) => ({
+                    nodeId: child.id,
+                    level: child.level,
+                    sourceFromSeq: child.sourceFromSeq,
+                    sourceToSeq: child.sourceToSeq,
+                    summary: child.summary.slice(0, 400),
+                    canZoom: child.level > 0,
+                  })),
+                leaves: zoomed.leaves
+                  .filter(isVisible)
+                  .slice(0, 8)
+                  .map((leaf) => ({
+                    id: leaf.id,
+                    sourceFromSeq: leaf.sourceFromSeq,
+                    sourceToSeq: leaf.sourceToSeq,
+                    category: leaf.category,
+                    content: leaf.content.slice(0, 350),
+                    ...(leaf.superseded ? { superseded: true } : {}),
+                  })),
+              };
+              while (
+                JSON.stringify(payload).length >
+                  Math.min(MAX_MEMORY_CHARS, availableToolChars()) &&
+                (payload.leaves.length > 0 || payload.children.length > 0)
+              ) {
+                if (payload.leaves.length > 0) payload.leaves.pop();
+                else payload.children.pop();
+              }
+              return includeToolResult(
+                boundedToolDetail(payload, "MemoryZoom"),
+              );
+            },
+          }),
+        }
+      : {}),
     ...(input.input.kind === "turn"
       ? {
           run_check: tool({
