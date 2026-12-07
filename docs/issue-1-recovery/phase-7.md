@@ -7,7 +7,7 @@ World projections include the revision of the session used to build them. The se
 
 **Update 2026-12-07 (`master` @ `9312b7e`).** No row below changed status. Phase 4 and 5 data that 7.3 depends on is now served by the backend but not shown in the UI: `GET /api/sessions/:id/director` returns Director state with NPC agendas removed and candidate beats limited to public or player-known ones, plus the last 20 Director runs. `GET /api/sessions/:id/memory` returns the player-audience wake cover, the last 20 compression runs and compression metrics. Before a journal or recap renders the Director response, check that the remaining arc and thread fields contain nothing private to an NPC. No component in `src/` calls either endpoint yet. `SessionView.tsx` lists session quests and sends quest commands, but there is no separate journal or recap component.
 
-**Update 2026-12-07, journal and recap (7.2, 7.3, 7.5, 7.8).** Uncommitted on `master` after `28e0b62`.
+**Update 2026-12-07, journal and recap (7.2, 7.3, 7.5, 7.8).** Commit `999e68b` on `master`.
 
 - **Journal (7.2).** `server/quest-journal.ts` (`buildQuestJournal`) serves `/quests`. The Misi tab groups quests as running, available, completed and failed/abandoned, marks optional stages, shows "complete any one stage" for `any` mode, and lists rewards and failure/abandon consequences. Flag effects are hidden, and NPC names appear only for NPCs the player knows. Play continues with no quest selected.
 - **Recap (7.3).** `GET /api/sessions/:id/recap` (`buildStoryRecap`) returns player-audience memory summaries, quest decisions and open objectives of active quests. Director threads are left out because they are model-written text with no visibility field. The new Rekap tab shows it with a stale-revision reload.

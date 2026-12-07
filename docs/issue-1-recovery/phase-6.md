@@ -20,7 +20,7 @@ Tests: `tests/quest-domain.test.mjs` (which quests and stages count), `tests/age
 
 Not done at that point: facts, relevance for flags no quest uses, and runtime configuration of the bounds.
 
-**Update 2026-12-07, context policy, facts, telemetry (6.1–6.4, 6.6, 6.7, 6.10, 6.11).** Uncommitted on `master` after `28e0b62`. All checks are offline; no provider was called.
+**Update 2026-12-07, context policy, facts, telemetry (6.1–6.4, 6.6, 6.7, 6.10, 6.11).** Commit `999e68b` on `master`. All checks are offline; no provider was called.
 
 - **Policy (6.1, 6.10).** `ContextPolicy` in `server/agent/context.ts` holds `maxContextChars`, `maxContextTokens`, `maxRecentMessages`, `maxWorldFlags` and per-section `sectionChars`. Defaults equal the old constants. `FWORLD_CONTEXT_POLICY` (JSON) overrides it; the server refuses to start on an invalid value (unknown keys, out-of-range numbers). Mandatory context is never trimmed. Optional sections are dropped in this order when the budget runs out: history, lore, director guidance, summaries, NPC knowledge, facts, inventory, relationships, NPC identities, NPC profiles.
 - **Quest-critical facts (6.2).** `questCriticalFactIds` lists facts used by open objectives. They are always sent, but only within their scope: the player-side context gets public, player-known and narrator-only facts; an NPC context gets public facts and that NPC's private facts.

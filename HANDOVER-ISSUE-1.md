@@ -109,7 +109,7 @@ Bagian di atas adalah catatan historis. Kalimat "Phase 4 sampai 8 belum diaudit 
 
 ## Phase 6 dan 7 (7 Desember 2026)
 
-Belum di-commit, di atas `28e0b62`. Semua verifikasi offline; tidak ada panggilan provider.
+Commit `999e68b` di `master`. Semua verifikasi offline; tidak ada panggilan provider.
 
 - **Phase 6:** `ContextPolicy` yang bisa dikonfigurasi lewat `FWORLD_CONTEXT_POLICY` (server gagal start bila tidak valid), flag dan fakta quest-critical selalu dikirim sesuai scope, telemetri developer di `GET /api/sessions/:id/telemetry` (404 kecuali `FWORLD_DEV_TELEMETRY=on`). Tes baru: `tests/context-scaling.test.mjs`, `tests/knowledge-scope.test.mjs`, plus tambahan di `agent-framework`, `quest-domain`, `upgrade-runtime`, `upgrade-api`. Detail di [phase-6.md](docs/issue-1-recovery/phase-6.md).
 - **Phase 7:** jurnal quest berkelompok dan tab Rekap (`server/quest-journal.ts`, `GET /api/sessions/:id/recap`, `src/components/StoryRecapPanel.tsx`). Tes baru: `tests/journal-consistency.test.mjs`, `tests/persistence-roundtrip.test.mjs`. Smoke browser pada instance loopback sekali pakai, tanpa turn AI, di desktop dan mobile dengan keyboard. Detail di [phase-7.md](docs/issue-1-recovery/phase-7.md).
