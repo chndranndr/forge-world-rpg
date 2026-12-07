@@ -98,3 +98,11 @@ Bagian di atas adalah catatan historis. Kalimat "Phase 4 sampai 8 belum diaudit 
 - **Kebocoran privasi:** prosa proposal quest sudah tertutup sejak 16 November. Klaim sebaliknya di `overview.md` keliru dan sudah dikoreksi. Prompt proposal sekarang hanya menyebut NPC yang sudah dikenal pemain atau yang namanya muncul di aksi atau narasi turn ini (`playerKnownNpcIds`).
 - **Grounding bukti:** setiap proposal wajib mengutip aksi pemain yang di-commit pada turn yang sama. Pencocokan dilakukan setelah normalisasi huruf besar/kecil, spasi, dan tanda kutip. Kutipan dicek di `runQuestProposal`; kalau tidak cocok, masuk repair. Kalau repair habis dan kutipan masih tidak cocok, proposal dibuang dan turn tetap di-commit. Kutipan dicek lagi di `compileQuestProposal`; kalau gagal, error `UNGROUNDED_PROPOSAL`. Hasilnya disimpan di `provenance.grounds`. Ini sitasi bukti, bukan entailment semantik. Detail ada di [phase-3.md](docs/issue-1-recovery/phase-3.md).
 - **Verifikasi offline:** `npm.cmd run doctor` lulus 459/459 dan `npm.cmd run eval` lulus. Belum ada uji dengan model live.
+
+## Flake backup SQLite (7 Desember 2026)
+
+- **Gejala:** test `populated synthetic v… migration` di `tests/server-db.test.mjs` kadang gagal di run penuh dengan `ERR_SQLITE_ERROR`, `errcode: 0`, "not an error". Kalau file itu dijalankan sendiri, lulus.
+- **Penyebab:** bug Node [nodejs/node#66760](https://github.com/nodejs/node/issues/66760), yang masih ada di Node 24.15. Kalau langkah pertama `backup()` dari `node:sqlite` mendapat `SQLITE_BUSY` atau `SQLITE_LOCKED`, Node langsung menolak dengan errcode 0, tidak mencoba ulang. Ini juga bisa terjadi di aplikasi: `backupTo` berjalan di threadpool, sementara thread utama bisa membuka transaksi tulis di koneksi yang sama.
+- **Perbaikan:** `backupSqlite` di `server/db.ts` mencoba ulang `backup()` maksimal 5 kali untuk errcode 0, BUSY, dan LOCKED. Error lain langsung dilempar. Fungsi ini dipakai oleh `backupTo` dan `restoreFrom`.
+- **Test:** test regresi menahan transaksi tulis di koneksi sumber saat backup dimulai. Tanpa retry, test ini gagal dengan error yang sama persis. `npm.cmd run doctor` lulus 3 kali berturut-turut (465/465).
+- **Belum terbukti:** apa persisnya yang memicu BUSY di test migrasi itu sendiri, karena test itu tidak membuka transaksi tulis.

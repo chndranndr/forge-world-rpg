@@ -4101,3 +4101,32 @@ test("schema 12 ai_requests ledger migrates to schema 13 and aggregates usage an
   assert.equal(sessionSummary.repairs, 1);
   assert.equal(sessionSummary.runOutcome, null);
 });
+
+test("a backup that starts during a write transaction on its source still completes", async (t) => {
+  // Regression for nodejs/node#66760: node:sqlite rejects with errcode 0
+  // "not an error" when the first backup step meets SQLITE_BUSY/LOCKED.
+  const directory = mkdtempSync(join(tmpdir(), "fworld-backup-"));
+  const source = new DatabaseSync(join(directory, "source.sqlite"));
+  t.after(() => {
+    source.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  source.exec("PRAGMA journal_mode = WAL; CREATE TABLE t (x BLOB)");
+  const insert = source.prepare("INSERT INTO t VALUES (randomblob(4000))");
+  for (let index = 0; index < 300; index += 1) insert.run();
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const target = join(directory, `copy-${attempt}.sqlite`);
+    source.exec("BEGIN IMMEDIATE");
+    insert.run();
+    const job = api.backupSqlite(source, target);
+    const until = Date.now() + 30;
+    while (Date.now() < until);
+    source.exec("COMMIT");
+    await job;
+    const copy = new DatabaseSync(target, { readOnly: true });
+    const rows = Number(copy.prepare("SELECT count(*) AS n FROM t").get().n);
+    copy.close();
+    assert.ok(rows >= 300 + attempt, `copy ${attempt} has ${rows} rows`);
+  }
+});

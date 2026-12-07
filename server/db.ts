@@ -133,6 +133,47 @@ import {
   type AiProfileInput,
 } from "../shared/ai-profile.js";
 
+const BACKUP_ATTEMPTS = 5;
+const SQLITE_BUSY = 5;
+const SQLITE_LOCKED = 6;
+
+/**
+ * node:sqlite (nodejs/node#66760, present in Node 24.15) does not retry a
+ * first backup step that returns SQLITE_BUSY or SQLITE_LOCKED, for example
+ * while the source connection is inside a write transaction. It rejects with
+ * errcode 0 "not an error" instead. Those failures are retried a bounded
+ * number of times; every other error is thrown at once.
+ */
+function isTransientBackupError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const { code, errcode } = error as Error & {
+    code?: unknown;
+    errcode?: unknown;
+  };
+  if (code !== "ERR_SQLITE_ERROR" || typeof errcode !== "number") return false;
+  const primary = errcode & 0xff;
+  return errcode === 0 || primary === SQLITE_BUSY || primary === SQLITE_LOCKED;
+}
+
+export async function backupSqlite(
+  source: DatabaseSync,
+  targetPath: string,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await backup(source, targetPath);
+      return;
+    } catch (error) {
+      if (attempt >= BACKUP_ATTEMPTS || !isTransientBackupError(error)) {
+        throw error;
+      }
+      await new Promise((resolveDelay) =>
+        setTimeout(resolveDelay, 25 * attempt),
+      );
+    }
+  }
+}
+
 export { ImportError } from "../shared/validation.js";
 
 export const SCHEMA_VERSION = 14;
@@ -8165,7 +8206,7 @@ export class GameDatabase {
         "Backup harus memakai path berbeda dari database aktif.",
       );
     }
-    await backup(this.#db, target);
+    await backupSqlite(this.#db, target);
     return target;
   }
 
@@ -8211,7 +8252,7 @@ export class GameDatabase {
       if (integrity.quick_check !== "ok") {
         throw new CorruptDatabaseError("Backup SQLite gagal quick_check.");
       }
-      await backup(source, stagePath);
+      await backupSqlite(source, stagePath);
     } finally {
       source.close();
     }
