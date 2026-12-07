@@ -59,6 +59,21 @@ Exercise abstrack thinking
 - Diff contains no unrelated changes, temporary artifacts, debug code, or exposed credentials.
 - Report concisely: what changed, verification performed, results, and remaining risks or blockers.
 
+## 7. Subagent Delegation (cost control)
+The user explicitly authorizes delegating to the project subagents in `.claude/agents/` under these rules. The main (Opus) session plans, decides, and reviews; cheaper subagents execute.
+
+Do it YOURSELF (no subagent) when:
+- The task is small: one file, roughly five tool calls or fewer, or a short question.
+- It depends heavily on this conversation's context (the brief would be nearly as long as the work).
+- It is a design/architecture decision, or debugging where the cause is still unknown.
+
+DELEGATE when:
+- Exploration that only needs a conclusion (wide search, tracing usages, summarizing long logs/test output) → `scout` (Haiku).
+- Implementation whose brief fits in ~10 lines (files, change, how to verify) → `worker` (Sonnet).
+- Several independent tasks that touch disjoint files → parallel `worker`s.
+
+Brief every subagent with: goal, exact files/area, acceptance criteria, and the verification to run. Review the subagent's diff and results yourself before reporting done; its report is not proof.
+
 ## Core Principles
 - **Correctness over apparent completion.**
 - **Test behavior, not implementation.**
