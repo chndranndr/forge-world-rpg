@@ -13,7 +13,47 @@ import {
   type QuestStageStatus,
   type QuestStatus,
 } from "../shared/quest-domain.js";
-import type { GameSession } from "../shared/types.js";
+import type { GameSession, WorldMap } from "../shared/types.js";
+import { sceneParticipants } from "../shared/world.js";
+import type { QuestOption } from "./agent/context.js";
+
+/** Living NPCs in the player's current scene. */
+export function playerSceneCharacters(
+  session: GameSession,
+  worldMap: WorldMap | undefined,
+): string[] {
+  return worldMap
+    ? sceneParticipants(
+        worldMap,
+        session.state.world.locationId,
+        session.state.world.npcPresence,
+        session.definitionSnapshot.npcs.map((npc) => npc.id),
+        session.state.world.npcLifecycle,
+      )
+    : session.state.world.activeCharacters.filter(
+        (npcId) => session.state.world.npcLifecycle?.[npcId] !== "dead",
+      );
+}
+
+/**
+ * Quests the player may take or drop through a narrative action: the active
+ * and available entries of the player's journal, active ones first.
+ */
+export function questOptionsFor(input: {
+  session: GameSession;
+  questState: QuestSessionState;
+  activeCharacters: readonly string[];
+}): QuestOption[] {
+  const options = buildQuestJournal(input).flatMap((quest): QuestOption[] =>
+    quest.status === "active" || quest.status === "available"
+      ? [{ id: quest.id, title: quest.title, status: quest.status }]
+      : [],
+  );
+  return [
+    ...options.filter(({ status }) => status === "active"),
+    ...options.filter(({ status }) => status === "available"),
+  ];
+}
 
 export interface JournalEffect {
   kind: "attribute" | "resource" | "relationship" | "item";

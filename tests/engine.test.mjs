@@ -1266,6 +1266,7 @@ test("narrator response schema keeps every strict-output field required", async 
     "world",
     "choices",
     "questProposal",
+    "questIntent",
   ]);
   assert.equal(schema.properties.effects.items.oneOf.length, 14);
   const lifecycleEffect = schema.properties.effects.items.oneOf.find(

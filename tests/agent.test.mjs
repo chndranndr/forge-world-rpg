@@ -610,6 +610,7 @@ const NARRATION = JSON.stringify({
   world: null,
   choices: [],
   questProposal: null,
+  questIntent: null,
 });
 
 test("Gemini reasoning off serializes each model's documented floor", async (t) => {
@@ -1358,6 +1359,7 @@ test("pins OpenRouter Gemini tool continuations to one provider", async () => {
                     world: null,
                     choices: [],
                     questProposal: null,
+                    questIntent: null,
                   }),
                 },
             finish_reason: toolCall ? "tool_calls" : "stop",

@@ -31,6 +31,7 @@ export function narratorWireText(text) {
   if (!Object.hasOwn(value, "world")) value.world = null;
   if (!Object.hasOwn(value, "choices")) value.choices = [];
   if (!Object.hasOwn(value, "questProposal")) value.questProposal = null;
+  if (!Object.hasOwn(value, "questIntent")) value.questIntent = null;
   if (Array.isArray(value.effects)) {
     value.effects = value.effects.map((effect) => {
       if (!effect || typeof effect !== "object" || Array.isArray(effect)) {

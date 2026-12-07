@@ -189,6 +189,15 @@ export function contextPolicyFromEnv(value: string | undefined): ContextPolicy {
   return parseContextPolicy(raw);
 }
 
+export interface QuestOption {
+  id: string;
+  title: string;
+  status: "available" | "active";
+}
+
+/** Most quests listed for narrative accept/abandon in one turn. */
+export const MAX_QUEST_OPTIONS = 20;
+
 export interface NarratorContextInput {
   session: GameSession;
   history: Message[];
@@ -207,6 +216,11 @@ export interface NarratorContextInput {
    * knowledge scope are always sent; never trimmed.
    */
   requiredFactIds?: readonly string[];
+  /**
+   * Player-visible available and active quests the player may take or drop
+   * by narrative action. Sent only in the player-narrator scope.
+   */
+  questOptions?: readonly QuestOption[];
   /** Allocation policy; DEFAULT_CONTEXT_POLICY when absent. */
   contextPolicy?: ContextPolicy;
   effectContext?: EffectContext;
@@ -594,6 +608,9 @@ const CHOICES_RUN_INSTRUCTIONS =
 const QUEST_OFFER_INSTRUCTIONS =
   'Set questProposal to "requested" only when this turn clearly establishes a new quest offer from the server-selected NPC, or a player-origin offer when no NPC interlocutor is selected; otherwise null. Never write quest text. A separate step writes the quest from player-visible information only.';
 
+const QUEST_INTENT_INSTRUCTIONS =
+  'Set questIntent only when the player action itself clearly takes on ("accept") an available quest or gives up ("abandon") an active quest listed in context.quests; otherwise null. questId must be an id from context.quests and quote must be copied verbatim from the player action. Never infer an intent from the narrative alone.';
+
 const EFFECT_CONTRACT_INSTRUCTIONS =
   "Effect contract: every target must be an existing id from this context, never a display name or a translation: RELATIONSHIP_CHANGE target must be one of the ids in game.relationshipCatalog and npcId names the affected character, attributes use the game attribute ids, and NPC effects use npc ids. game.relationshipCatalog lists the relationship ids and names regardless of the selected NPC, while state.relationships only adds the values of the current interlocutor and is empty when no NPC is the interlocutor. Canonical current state always overrides older episodic memory summaries and uncommitted director guidance; use zoom_memory(nodeId) only when older raw detail is needed.";
 
@@ -628,7 +645,7 @@ function effectiveNarratorSystem(input: NarratorContextInput): string {
   if (input.kind === "choices") {
     return `${common}\n\n${CHOICES_RUN_INSTRUCTIONS}`;
   }
-  return `${common}\n\n${EFFECT_CONTRACT_INSTRUCTIONS}\n\n${REGISTER_ITEM_INSTRUCTIONS}\n\n${NPC_REENCOUNTER_INSTRUCTIONS}\n\n${QUEST_OFFER_INSTRUCTIONS}`;
+  return `${common}\n\n${EFFECT_CONTRACT_INSTRUCTIONS}\n\n${REGISTER_ITEM_INSTRUCTIONS}\n\n${NPC_REENCOUNTER_INSTRUCTIONS}\n\n${QUEST_OFFER_INSTRUCTIONS}\n\n${QUEST_INTENT_INSTRUCTIONS}`;
 }
 
 export function buildNarratorContext(
@@ -822,6 +839,18 @@ export function buildNarratorContext(
       }
     : undefined;
 
+  // Quest titles are player knowledge, so an NPC-scoped context never lists them.
+  const questOptions =
+    principalNpcId || input.kind !== "turn"
+      ? []
+      : (input.questOptions ?? [])
+          .slice(0, MAX_QUEST_OPTIONS)
+          .map(({ id, title, status }) => ({
+            id,
+            title: truncateText(title, 200),
+            status,
+          }));
+
   const context = {
     game: {
       title: definition.title,
@@ -964,6 +993,7 @@ export function buildNarratorContext(
         movement: movementContext(input.movement),
       },
     },
+    ...(questOptions.length ? { quests: questOptions } : {}),
     activeNpcs: [] as Array<Record<string, unknown>>,
     ...(knownNpcIdentityCandidates.length ? { knownNpcIdentities } : {}),
     npcKnowledge: principalNpc

@@ -3577,3 +3577,352 @@ test("the quest journal and recap project committed quest state without hidden d
   assert.equal(byId.scout.stages[1].objectives[0].complete, true);
   assert.equal(JSON.stringify(recap).includes("private"), false);
 });
+
+// Narrative quest intents (issue 1, 7.7): the narrator reports that the
+// player's own words take or drop a listed quest; the server checks the quote,
+// the listed id and the quest status, then applies an ordinary quest command.
+
+function questIdOf(db, sessionId, title) {
+  return db
+    .getQuestSessionState(sessionId)
+    .definitions.find((quest) => quest.title === title)?.id;
+}
+
+function questStatus(db, sessionId, questId) {
+  return db
+    .getQuestSessionState(sessionId)
+    .progress.find((entry) => entry.questId === questId)?.status;
+}
+
+function questCommandEvents(db, sessionId) {
+  return db
+    .exportSave(sessionId)
+    .quest.records.events.map(({ eventRecord }) => eventRecord)
+    .filter(({ type }) => type === "command");
+}
+
+function abandonableGame(id) {
+  const game = definition(id);
+  game.worldMap.locations[0].npcIds = [];
+  game.questCatalog = {
+    version: 1,
+    revision: 1,
+    quests: [
+      {
+        version: 1,
+        revision: 1,
+        id: "escort",
+        title: "Escort the courier",
+        provenance: { kind: "authored", sourceId: game.id },
+        prerequisites: [],
+        excludesQuestIds: [],
+        stages: [
+          {
+            id: "road",
+            title: "Road",
+            objectives: [
+              {
+                id: "arrive",
+                description: "Reach Morroc.",
+                condition: { kind: "location", locationId: "loc:morroc" },
+              },
+            ],
+          },
+        ],
+        completion: { mode: "all", stageIds: ["road"] },
+        rewards: [],
+        consequences: {
+          failure: [],
+          abandon: [
+            {
+              type: "resource",
+              targetId: "coin",
+              operation: "subtract",
+              value: 4,
+            },
+          ],
+        },
+      },
+    ],
+  };
+  return game;
+}
+
+test("a player accepts and abandons a generated quest through free actions", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-intent-generated";
+  const game = definition("runtime-intent-generated-game");
+  game.worldMap.locations[0].npcIds = [];
+  startSession(db, game, sessionId);
+  const prompts = [];
+  stubProvider(
+    t,
+    [
+      {
+        narrative: "Ren notices the route marker beyond the gate.",
+        effects: [],
+        questProposal: routeMarkerProposal(["I inspect the route marker."]),
+      },
+      (prompt) => ({
+        narrative: "Ren commits to finding the sealed route.",
+        effects: [],
+        questIntent: {
+          type: "accept",
+          questId: prompt.context.quests[0].id,
+          quote: "I will find the sealed route",
+        },
+      }),
+      (prompt) => ({
+        narrative: "Ren lets the sealed route go.",
+        effects: [],
+        questIntent: {
+          type: "abandon",
+          questId: prompt.context.quests[0].id,
+          quote: "I give up on the sealed route",
+        },
+      }),
+    ],
+    (prompt) => prompts.push(prompt),
+  );
+  const turns = [
+    ["intent-propose", "I inspect the route marker."],
+    ["intent-accept", "I will find the sealed route, whatever it takes."],
+    ["intent-abandon", "I give up on the sealed route and head home."],
+  ];
+  for (const [requestId, input] of turns) {
+    const result = await run(db, {
+      sessionId,
+      requestId,
+      work: { kind: "turn", input },
+    });
+    assert.equal(
+      result.run.status,
+      "committed",
+      JSON.stringify(result.run.error),
+    );
+  }
+  const questId = questIdOf(db, sessionId, "Find the sealed route");
+  assert.ok(questId);
+  // The narrator only sees player-visible quests it can act on, by id and title.
+  assert.deepEqual(prompts[1].context.quests, [
+    { id: questId, title: "Find the sealed route", status: "available" },
+  ]);
+  assert.deepEqual(prompts[2].context.quests, [
+    { id: questId, title: "Find the sealed route", status: "active" },
+  ]);
+  assert.equal(questStatus(db, sessionId, questId), "abandoned");
+  assert.deepEqual(
+    questCommandEvents(db, sessionId).map(({ command }) => command),
+    [
+      { type: "accept", questId, utterance: "I will find the sealed route" },
+      { type: "abandon", questId, utterance: "I give up on the sealed route" },
+    ],
+  );
+});
+
+test("a narrative abandon applies the quest's abandon consequences once", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-intent-consequence";
+  startSession(
+    db,
+    abandonableGame("runtime-intent-consequence-game"),
+    sessionId,
+  );
+  stubProvider(t, [
+    {
+      narrative: "Ren agrees to escort the courier.",
+      effects: [],
+      questIntent: {
+        type: "accept",
+        questId: "escort",
+        quote: "I will escort the courier",
+      },
+    },
+    {
+      narrative: "Ren leaves the courier at the gate.",
+      effects: [],
+      questIntent: {
+        type: "abandon",
+        questId: "escort",
+        quote: "I am done escorting the courier",
+      },
+    },
+  ]);
+  await run(db, {
+    sessionId,
+    requestId: "consequence-accept",
+    work: { kind: "turn", input: "I will escort the courier to Morroc." },
+  });
+  const before = db.getSession(sessionId);
+  const abandonInput = {
+    sessionId,
+    requestId: "consequence-abandon",
+    work: { kind: "turn", input: "I am done escorting the courier." },
+  };
+  const abandoned = await run(db, abandonInput);
+  assert.equal(
+    abandoned.run.status,
+    "committed",
+    JSON.stringify(abandoned.run.error),
+  );
+  assert.equal(questStatus(db, sessionId, "escort"), "abandoned");
+  const after = db.getSession(sessionId);
+  assert.equal(after.state.resources.coin, before.state.resources.coin - 4);
+
+  // Replaying the same request changes nothing and calls no provider.
+  turnApi.startSessionRun(db, {
+    ...abandonInput,
+    expectedRevision: before.revision,
+    providerKey,
+  });
+  await waitForRun(db, sessionId, abandonInput.requestId);
+  const replayed = db.getSession(sessionId);
+  assert.equal(replayed.revision, after.revision);
+  assert.equal(replayed.state.resources.coin, after.state.resources.coin);
+  assert.equal(
+    questCommandEvents(db, sessionId).filter(
+      ({ command }) => command.type === "abandon",
+    ).length,
+    1,
+  );
+});
+
+test("unsupported narrative quest intents are dropped and the turn still commits", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-intent-dropped";
+  startSession(db, abandonableGame("runtime-intent-dropped-game"), sessionId);
+  const cases = [
+    // The quote is not in the player's action.
+    [
+      "I keep walking.",
+      { type: "accept", questId: "escort", quote: "I will escort the courier" },
+    ],
+    // The quest id was never listed.
+    [
+      "I will escort the stranger.",
+      {
+        type: "accept",
+        questId: "invented",
+        quote: "I will escort the stranger",
+      },
+    ],
+    // Abandoning a quest that is not active.
+    [
+      "I abandon the escort job.",
+      { type: "abandon", questId: "escort", quote: "I abandon the escort job" },
+    ],
+  ];
+  stubProvider(
+    t,
+    cases.map(([, questIntent]) => ({
+      narrative: "Ren keeps to the road.",
+      effects: [],
+      questIntent,
+    })),
+  );
+  const coin = db.getSession(sessionId).state.resources.coin;
+  for (const [index, [input]] of cases.entries()) {
+    const result = await run(db, {
+      sessionId,
+      requestId: `dropped-${index}`,
+      work: { kind: "turn", input },
+    });
+    assert.equal(
+      result.run.status,
+      "committed",
+      JSON.stringify(result.run.error),
+    );
+  }
+  assert.equal(questStatus(db, sessionId, "escort"), "available");
+  assert.deepEqual(questCommandEvents(db, sessionId), []);
+  assert.equal(db.getSession(sessionId).state.resources.coin, coin);
+});
+
+test("an NPC-scoped narrator gets no player quest list and its intents are ignored", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-intent-npc-scope";
+  const game = abandonableGame("runtime-intent-npc-scope-game");
+  game.worldMap.locations[0].npcIds = ["aiko"];
+  startSession(db, game, sessionId);
+  let scope;
+  stubProvider(t, [
+    (prompt) => {
+      scope = prompt.context;
+      return {
+        narrative: "Aiko nods.",
+        effects: [],
+        questIntent: {
+          type: "accept",
+          questId: "escort",
+          quote: "I will escort the courier",
+        },
+      };
+    },
+  ]);
+  const result = await run(db, {
+    sessionId,
+    requestId: "npc-scope-intent",
+    work: { kind: "turn", input: "Ask Aiko: I will escort the courier, yes?" },
+  });
+  assert.equal(
+    result.run.status,
+    "committed",
+    JSON.stringify(result.run.error),
+  );
+  assert.deepEqual(scope.actorScope, { kind: "npc", npcId: "aiko" });
+  assert.equal(Object.hasOwn(scope, "quests"), false);
+  assert.equal(questStatus(db, sessionId, "escort"), "available");
+});
+
+test("a turn can abandon one quest and propose a new one", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-intent-and-proposal";
+  startSession(
+    db,
+    abandonableGame("runtime-intent-and-proposal-game"),
+    sessionId,
+  );
+  stubProvider(t, [
+    {
+      narrative: "Ren agrees to escort the courier.",
+      effects: [],
+      questIntent: {
+        type: "accept",
+        questId: "escort",
+        quote: "I will escort the courier",
+      },
+    },
+    {
+      narrative: "Ren leaves the courier and studies the route marker.",
+      effects: [],
+      questIntent: {
+        type: "abandon",
+        questId: "escort",
+        quote: "I drop the escort job",
+      },
+      questProposal: routeMarkerProposal(["I inspect the route marker"]),
+    },
+  ]);
+  await run(db, {
+    sessionId,
+    requestId: "both-accept",
+    work: { kind: "turn", input: "I will escort the courier to Morroc." },
+  });
+  const result = await run(db, {
+    sessionId,
+    requestId: "both-abandon-propose",
+    work: {
+      kind: "turn",
+      input: "I drop the escort job. I inspect the route marker instead.",
+    },
+  });
+  assert.equal(
+    result.run.status,
+    "committed",
+    JSON.stringify(result.run.error),
+  );
+  assert.equal(questStatus(db, sessionId, "escort"), "abandoned");
+  const proposed = questIdOf(db, sessionId, "Find the sealed route");
+  assert.ok(proposed);
+  assert.equal(questStatus(db, sessionId, proposed), "available");
+});

@@ -33,7 +33,11 @@ import {
   type WorldLocation,
 } from "../shared/types.js";
 import { parseQuestCommand } from "../shared/quest-domain.js";
-import { buildQuestJournal, buildStoryRecap } from "./quest-journal.js";
+import {
+  buildQuestJournal,
+  buildStoryRecap,
+  playerSceneCharacters as sceneCharactersFor,
+} from "./quest-journal.js";
 import { normalizeNarratorSystemPrompt } from "../shared/narrator-prompt.js";
 import { MAX_LOREBOOK_BYTES } from "../shared/lore.js";
 import { sceneParticipants } from "../shared/world.js";
@@ -919,18 +923,7 @@ function playerSceneCharacters(
   db: GameDatabase,
   session: StoredSession,
 ): string[] {
-  const worldMap = db.getWorldMap(session);
-  return worldMap
-    ? sceneParticipants(
-        worldMap,
-        session.state.world.locationId,
-        session.state.world.npcPresence,
-        session.definitionSnapshot.npcs.map((npc) => npc.id),
-        session.state.world.npcLifecycle,
-      )
-    : session.state.world.activeCharacters.filter(
-        (npcId) => session.state.world.npcLifecycle?.[npcId] !== "dead",
-      );
+  return sceneCharactersFor(session, db.getWorldMap(session));
 }
 
 function playerWorld(db: GameDatabase, session: StoredSession) {

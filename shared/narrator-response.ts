@@ -317,6 +317,16 @@ export type QuestProposalCandidate = z.infer<
   typeof QuestProposalCandidateSchema
 >;
 
+// The player's own words take or drop a quest listed in context.quests. The
+// server checks the quote, the id and the quest status before applying it.
+export const QuestIntentSchema = z.strictObject({
+  type: z.enum(["accept", "abandon"]),
+  questId: RequiredTextSchema.max(200),
+  quote: RequiredTextSchema.max(300),
+});
+
+export type QuestIntent = z.infer<typeof QuestIntentSchema>;
+
 const NarratorResponseInputSchema = z.strictObject({
   narrative: RequiredTextSchema,
   effects: z.array(TurnEffectInputSchema),
@@ -325,6 +335,7 @@ const NarratorResponseInputSchema = z.strictObject({
   // The narrator never authors quest text. "requested" is a one-bit signal that a
   // separate player-visible call should write the proposal; null means no offer.
   questProposal: z.literal("requested").nullable(),
+  questIntent: QuestIntentSchema.nullable(),
 });
 
 function addMissingOptionalFields(
@@ -389,6 +400,12 @@ function normalizeLegacyInput(raw: unknown): unknown {
     response.questProposal === undefined
   ) {
     response.questProposal = null;
+  }
+  if (
+    !Object.hasOwn(response, "questIntent") ||
+    response.questIntent === undefined
+  ) {
+    response.questIntent = null;
   }
   if (!Object.hasOwn(response, "world") || response.world === undefined) {
     response.world = null;
@@ -484,12 +501,13 @@ function normalizeOpeningEffect(raw: unknown): unknown {
 }
 
 export const NarratorResponseSchema = NarratorResponseInputSchema.transform(
-  ({ narrative, effects, world, choices, questProposal }) => ({
+  ({ narrative, effects, world, choices, questProposal, questIntent }) => ({
     narrative,
     effects: effects.map(normalizeTurnEffect),
     world: normalizeWorld(world),
     choices,
     ...(questProposal === null ? {} : { questProposal }),
+    ...(questIntent === null ? {} : { questIntent }),
   }),
 );
 
@@ -502,6 +520,7 @@ export const NarratorOpeningSchema = z
       world: WorldInputSchema.nullable(),
       choices: ChoicesSchema,
       questProposal: z.null(),
+      questIntent: z.null(),
     }),
   )
   .transform(({ narrative, choices }) => ({

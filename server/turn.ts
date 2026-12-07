@@ -5,7 +5,10 @@ import {
   evaluateDirectorTrigger,
   type DirectorTriggerReason,
 } from "../shared/narrative-director.js";
+import type { QuestIntent } from "../shared/narrator-response.js";
+import { resolveQuestGrounds } from "../shared/quest-grounds.js";
 import {
+  QuestDomainError,
   questCriticalFactIds,
   questCriticalFlagIds,
   type QuestCommand,
@@ -23,6 +26,7 @@ import {
   NarratorContextError,
   narratorParticipants,
   type ContextPolicy,
+  type QuestOption,
 } from "./agent/context.js";
 import { ContextCacheError } from "./agent/gemini-cache.js";
 import type { GeminiContextCache } from "./agent/gemini-cache.js";
@@ -37,6 +41,7 @@ import {
   enqueueNarrativeDirectorTask,
   runNarrativeDirector,
 } from "./narrative-director.js";
+import { playerSceneCharacters, questOptionsFor } from "./quest-journal.js";
 import { applyQuestEvent, applyWorldAction } from "./quest-turn.js";
 import {
   assertProposalAllowed,
@@ -62,6 +67,28 @@ function flagSignalId(id: string, value: boolean): string {
   if (/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(plain)) return plain;
   const digest = createHash("sha256").update(id).digest("hex");
   return `flag-sha256:${digest}:${value}`;
+}
+
+/**
+ * A quest command from the narrator's questIntent, or undefined when the intent
+ * names a quest that was not offered this turn or quotes words the player did
+ * not write.
+ */
+function narrativeQuestCommand(
+  intent: QuestIntent | undefined,
+  options: readonly QuestOption[],
+  playerAction: string,
+): QuestCommand | undefined {
+  if (!intent) return undefined;
+  // Only a quest that was offered this turn; the reducer checks its status.
+  const option = options.find(({ id }) => id === intent.questId);
+  if (!option) return undefined;
+  const grounds = resolveQuestGrounds([intent.quote], {
+    playerAction,
+    narrative: "",
+  });
+  if (!grounds.ok) return undefined;
+  return { type: intent.type, questId: option.id, utterance: intent.quote };
 }
 
 function appendFlagSignals(
@@ -463,6 +490,13 @@ async function runStarted(
     const attemptIds = new Map<number, string>();
     const proposalState =
       kind === "turn" ? db.getQuestSessionState(session.id) : undefined;
+    const questOptions = proposalState
+      ? questOptionsFor({
+          session,
+          questState: proposalState,
+          activeCharacters: playerSceneCharacters(session, worldMap),
+        })
+      : [];
     const outcome = await runNarrator(
       {
         session,
@@ -485,6 +519,7 @@ async function runStarted(
           ? {
               requiredFlagIds: questCriticalFlagIds(proposalState),
               requiredFactIds: questCriticalFactIds(proposalState),
+              questOptions,
             }
           : {}),
         ...(input.contextPolicy ? { contextPolicy: input.contextPolicy } : {}),
@@ -773,6 +808,50 @@ async function runStarted(
       cascadeBudget,
     );
     quest = questEvents.at(-1);
+    const intentCommand =
+      quest && !knowledge.principalNpcId
+        ? narrativeQuestCommand(
+            outcome.response.questIntent,
+            questOptions,
+            playerAction,
+          )
+        : undefined;
+    if (quest && intentCommand) {
+      // The reducer has the last word; a command it rejects is dropped and the
+      // turn commits without it, like an ungrounded quest proposal.
+      let applied: typeof quest | undefined;
+      try {
+        applied = applyQuestEvent({
+          sessionId: session.id,
+          game: nextDefinitionSnapshot,
+          state: quest.state,
+          knownFactIds,
+          snapshot: quest.session,
+          worldMap,
+          advancesTurn: false,
+          event: { type: "command", command: intentCommand },
+        });
+      } catch (error) {
+        if (!(error instanceof QuestDomainError)) throw error;
+      }
+      if (applied) {
+        const signalStart = questEvents.length;
+        questEvents.push(applied);
+        appendFlagSignals(
+          [],
+          questEvents,
+          {
+            sessionId: session.id,
+            game: nextDefinitionSnapshot,
+            knownFactIds,
+            worldMap,
+          },
+          cascadeBudget,
+          signalStart,
+        );
+        quest = questEvents.at(-1);
+      }
+    }
     if (outcome.response.questProposal) {
       if (!quest || turnActionEventId === undefined) {
         throw new Error("Quest proposal requires a turn quest state.");
