@@ -770,6 +770,11 @@ async function runStarted(
           : { proposerNpcId: knowledge.principalNpcId }),
         eventId,
         questIds: quest.session.definitions.map((entry) => entry.id),
+        // The same texts committed above as this run's PLAYER and NARRATOR messages.
+        evidence: {
+          playerAction: input.work.kind === "turn" ? input.work.input : "",
+          narrative: outcome.response.narrative,
+        },
       });
       assertProposalAllowed(quest.session, definition);
       quest = applyQuestEvent({

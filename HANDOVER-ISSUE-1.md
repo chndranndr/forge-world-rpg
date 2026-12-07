@@ -92,3 +92,9 @@ Bagian di atas adalah catatan historis. Kalimat "Phase 4 sampai 8 belum diaudit 
 - **Belum ada verifikasi live** untuk Phase 4 dan 5: belum ada uji agency dengan model sungguhan dan belum ada benchmark kompresi.
 - **Live smoke Phase 1:** artefak yang tersimpan di `.audit/` mencatat OpenRouter `VERIFIED` dan Gemini-direct `NOT VERIFIED`. Klaim di `phase-1.md` bahwa `gemini-4-hydrogen` lulus 8 langkah tidak punya artefak tersimpan, jadi 1-A5 tetap terbuka.
 - **Issue #1:** centang Phase 4 dan 5 diperbarui pada 7 Desember 2026 berdasarkan test offline. Centang Phase 2 dan 3 di issue lebih longgar daripada status PARTIAL di `phase-2.md` dan `phase-3.md`; lihat [overview](docs/issue-1-recovery/overview.md#issue-checkbox-reconciliation).
+
+## Pembaruan 3-T4 (7 Desember 2026)
+
+- **Kebocoran privasi:** prosa proposal quest sudah tertutup sejak 16 November. Klaim sebaliknya di `overview.md` keliru dan sudah dikoreksi. Prompt proposal sekarang hanya menyebut NPC yang sudah dikenal pemain atau yang namanya muncul di aksi atau narasi turn ini (`playerKnownNpcIds`).
+- **Grounding bukti:** setiap proposal wajib mengutip aksi pemain yang di-commit pada turn yang sama. Pencocokan dilakukan setelah normalisasi huruf besar/kecil, spasi, dan tanda kutip. Kutipan dicek di `runQuestProposal`; kalau tidak cocok, masuk repair. Kalau repair habis dan kutipan masih tidak cocok, proposal dibuang dan turn tetap di-commit. Kutipan dicek lagi di `compileQuestProposal`; kalau gagal, error `UNGROUNDED_PROPOSAL`. Hasilnya disimpan di `provenance.grounds`. Ini sitasi bukti, bukan entailment semantik. Detail ada di [phase-3.md](docs/issue-1-recovery/phase-3.md).
+- **Verifikasi offline:** `npm.cmd run doctor` lulus 459/459 dan `npm.cmd run eval` lulus. Belum ada uji dengan model live.

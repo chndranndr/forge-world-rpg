@@ -34,7 +34,7 @@ Future safe offline commands and their limits are in [testing](testing.md). Neve
 
 As of 2026-12-07, every Phase 2 and Phase 3 box in issue 1 is checked. The rows in [Phase 2](phase-2.md) and [Phase 3](phase-3.md) still report PARTIAL, and the phase files hold the more specific evidence. The checks were not removed. The gaps below are the strongest reasons to treat these boxes as unaccepted:
 
-- 3-T4: proposal prose can expose NPC-private knowledge, and no fix is claimed. This is a privacy defect, not missing live evidence.
+- 3-T4: closed offline on 2026-12-07 by evidence grounding. Proposals must quote this turn's committed player action (see [Phase 3](phase-3.md)). This is evidence citation, not semantic entailment, and live coherence is unverified. Proposal prose privacy was already closed by construction. An earlier version of this list wrongly called it an open privacy defect.
 - 3-T2: world events have no grounding for actions, promises or conflicts that do not come from an NPC.
 - 3-T5: narrative beats are not modelled apart from quest stages. Phase 4 Director candidate beats may cover this, but no test links the two.
 - 2-T3: generated seeds default to empty stats and items.

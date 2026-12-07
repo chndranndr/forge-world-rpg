@@ -25,6 +25,7 @@ import {
 } from "./agent/harness.js";
 import {
   NarratorContextError,
+  playerKnownNpcIds,
   type NarratorContextInput,
 } from "./agent/context.js";
 import type { MemorySearch, ZoomMemory } from "./agent/knowledge.js";
@@ -32,6 +33,8 @@ import {
   AgentTraceCollector,
   MAX_RUN_TOTAL_TOKENS,
   MAX_TOTAL_REQUESTS,
+  NarratorResponseError,
+  NarratorTokenBudgetError,
   runAgent,
   type AgentProviderOptions,
   type AgentReasoning,
@@ -40,6 +43,7 @@ import {
   type AttemptMetadataEvent,
 } from "./agent/runtime.js";
 import type { GeminiContextCache } from "./agent/gemini-cache.js";
+import { resolveQuestGrounds } from "../shared/quest-grounds.js";
 
 export interface NarratorInput extends NarratorContextInput {
   providerKey: string;
@@ -255,18 +259,41 @@ export async function runNarrator(
     ) {
       return result;
     }
-    const questProposal = await runQuestProposal(
-      input,
-      response,
-      used,
-      MAX_TOTAL_REQUESTS - used,
-      tokenLimit - usedTokens,
-      collector,
-      () => {
-        proposalRepairs += 1;
-      },
-      options,
-    );
+    // A proposal whose last rejection was ungrounded evidence is dropped and
+    // the turn commits without it; every other proposal failure fails the run.
+    const narratorOutcome = collector
+      .snapshot()
+      .events.findLast((event) => event.kind === "outcome");
+    let lastRejectionUngrounded = false;
+    let questProposal: QuestProposalCandidate | undefined;
+    try {
+      questProposal = await runQuestProposal(
+        input,
+        response,
+        used,
+        MAX_TOTAL_REQUESTS - used,
+        tokenLimit - usedTokens,
+        collector,
+        () => {
+          proposalRepairs += 1;
+        },
+        options,
+        (ungrounded) => {
+          lastRejectionUngrounded = ungrounded;
+        },
+      );
+    } catch (error) {
+      const exhausted =
+        (error instanceof NarratorResponseError &&
+          error.reason === "invalid") ||
+        error instanceof NarratorTokenBudgetError;
+      if (!lastRejectionUngrounded || !exhausted) throw error;
+      if (narratorOutcome?.kind === "outcome") {
+        const { elapsedMs: _elapsedMs, ...outcome } = narratorOutcome;
+        collector.replaceOutcome(outcome);
+      }
+      return result;
+    }
     return questProposal
       ? { ...result, response: { ...response, questProposal } }
       : result;
@@ -295,6 +322,7 @@ const QUEST_PROPOSAL_SYSTEM = [
   'Default to {"questProposal": null}. Offer a quest only when the player action and narrative clearly establish a new offer, promise, or conflict. Never repeat an existing quest.',
   "A proposal is an untrusted candidate, not a committed quest. Narrative is not evidence that a condition occurred; never claim progress or completion. Write title, description and stage text only from the information given.",
   "Use only exact entity names listed below. No ids, rewards, speaker fields, or progress state.",
+  "grounds: 1 to 3 exact quotes that show why this quest exists now. At least one must be copied word for word from playerAction (at least 12 characters, or the whole playerAction if it is shorter); the others may be copied from narrative. Never paraphrase or quote anything else.",
 ].join("\n");
 
 function questProposalPrompt(
@@ -302,6 +330,10 @@ function questProposalPrompt(
   response: FinalNarratorResponse,
 ): string {
   const { definitionSnapshot: game, state } = input.session;
+  const knownNpcIds = playerKnownNpcIds(input.session, input.worldMap, [
+    input.playerAction,
+    response.narrative,
+  ]);
   return JSON.stringify({
     setting: game.scenario.setting,
     playerAction: input.playerAction,
@@ -319,13 +351,16 @@ function questProposalPrompt(
       resources: game.resources.map(({ name }) => name),
       relationships: game.relationships.map(({ name }) => name),
       items: game.items.map(({ name }) => name),
-      npcs: game.npcs.map(({ name }) => name),
+      npcs: game.npcs
+        .filter(({ id }) => knownNpcIds.has(id))
+        .map(({ name }) => name),
     },
   });
 }
 
 // Player-visible input only: no NPC private knowledge, narrator-only facts,
-// memory hits or tool results ever reach this prompt. Supported providers use
+// memory hits, tool results or names of NPCs the player has not met ever reach
+// this prompt. Supported providers use
 // Output.object with explicit single legacy_fallback on schema refusal; custom
 // keeps explicit legacy JSON parsing.
 async function runQuestProposal(
@@ -337,6 +372,7 @@ async function runQuestProposal(
   collector: AgentTraceCollector,
   onRepair: () => void,
   options: NarratorOptions,
+  onGroundingResult: (ungrounded: boolean) => void,
 ): Promise<QuestProposalCandidate | undefined> {
   const prompt = questProposalPrompt(input, response);
   return runAgent<QuestProposalCandidate | undefined>(
@@ -422,6 +458,7 @@ async function runQuestProposal(
             structuredOutputError,
             outputMode: activeMode,
           }) => {
+            onGroundingResult(false);
             if (
               activeMode === "structured" &&
               (structuredOutputError || generatedOutput === undefined)
@@ -453,6 +490,25 @@ async function runQuestProposal(
             }
             try {
               const parsed = QuestProposalEnvelopeSchema.parse(raw);
+              if (parsed.questProposal) {
+                const grounding = resolveQuestGrounds(
+                  parsed.questProposal.grounds,
+                  {
+                    playerAction: input.playerAction,
+                    narrative: response.narrative,
+                  },
+                );
+                if (!grounding.ok) {
+                  onGroundingResult(true);
+                  return {
+                    kind: "repair",
+                    reason:
+                      "Grounds usulan quest tidak valid: " + grounding.reason,
+                    suppressPreviousResponse: false,
+                    classification: "domain_rejected",
+                  };
+                }
+              }
               return {
                 kind: "accepted",
                 value: parsed.questProposal ?? undefined,

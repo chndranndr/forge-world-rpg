@@ -171,6 +171,58 @@ export function narratorParticipants(
   return [...new Set(["player", ...ids])].slice(0, 7);
 }
 
+/**
+ * NPCs the player can name: scene participants, NPCs met earlier (any
+ * npcPresence entry, the same rule as knownNpcIdentities), and NPCs whose name
+ * appears in player-visible text from this turn.
+ */
+export function playerKnownNpcIds(
+  session: GameSession,
+  worldMap: WorldMap | undefined,
+  visibleText: readonly string[],
+): Set<string> {
+  const known = new Set(
+    narratorParticipants(session, worldMap).filter((id) => id !== "player"),
+  );
+  for (const npcId of Object.keys(session.state.world.npcPresence ?? {})) {
+    known.add(npcId);
+  }
+  const text = visibleText
+    .join("\n")
+    .normalize("NFKC")
+    .replace(/\s+/gu, " ")
+    .toLocaleLowerCase();
+  for (const npc of session.definitionSnapshot.npcs) {
+    if (mentionsWholeName(text, npc.name)) known.add(npc.id);
+  }
+  return known;
+}
+
+function mentionsWholeName(normalizedText: string, name: string): boolean {
+  const needle = name
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toLocaleLowerCase();
+  if (!needle) return false;
+  const wordChar = /[\p{L}\p{N}_]/u;
+  for (
+    let index = normalizedText.indexOf(needle);
+    index >= 0;
+    index = normalizedText.indexOf(needle, index + 1)
+  ) {
+    const left = normalizedText[index - 1];
+    const right = normalizedText[index + needle.length];
+    if (
+      (left === undefined || !wordChar.test(left)) &&
+      (right === undefined || !wordChar.test(right))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface NarratorScene {
   locationId: string | undefined;
   principalNpcId: string | undefined;

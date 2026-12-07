@@ -18,8 +18,18 @@ import type {
   WorldMap,
 } from "../shared/types.js";
 import { sceneParticipants } from "../shared/world.js";
+import {
+  resolveQuestGrounds,
+  type QuestGround,
+  type QuestGroundEvidence,
+} from "../shared/quest-grounds.js";
 
-export type QuestProposalDefinitionDraft = Omit<QuestDefinition, "provenance">;
+export type QuestProposalDefinitionDraft = Omit<
+  QuestDefinition,
+  "provenance"
+> & {
+  grounds: QuestGround[];
+};
 type NamedReference = { id: string; name: string };
 type NumericOperator = "eq" | "gte" | "lte";
 type ProposalCondition =
@@ -28,7 +38,9 @@ type ProposalCondition =
 export const MAX_ACTIVE_PROPOSALS = 4;
 export const MAX_QUEUED_PROPOSALS = 8;
 
-function proposalFingerprint(definition: QuestProposalDefinitionDraft): string {
+function proposalFingerprint(
+  definition: Pick<QuestDefinition, "issuerNpcId" | "stages">,
+): string {
   return JSON.stringify([
     definition.issuerNpcId ?? null,
     definition.stages.map((stage) =>
@@ -553,6 +565,7 @@ export function compileQuestProposal(
     proposerNpcId?: string;
     eventId: string;
     questIds?: readonly string[];
+    evidence: QuestGroundEvidence;
   },
 ): QuestProposalDefinitionDraft {
   let proposal: QuestProposalCandidate;
@@ -565,6 +578,8 @@ export function compileQuestProposal(
   if (!SAFE_ID.test(input.eventId)) {
     fail("INVALID_REFERENCE", "Proposal event id is invalid.");
   }
+  const grounding = resolveQuestGrounds(proposal.grounds, input.evidence);
+  if (!grounding.ok) fail("UNGROUNDED_PROPOSAL", grounding.reason);
   const proposer =
     input.proposerNpcId === undefined
       ? undefined
@@ -643,6 +658,7 @@ export function compileQuestProposal(
     revision: 1,
     id,
     title: proposal.title,
+    grounds: grounding.grounds,
     ...(proposal.description === null
       ? {}
       : { description: proposal.description }),

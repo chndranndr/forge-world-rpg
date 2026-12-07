@@ -2434,6 +2434,7 @@ test("uses opaque discovery handles across a gated lore repair", async () => {
 const proposalCandidate = {
   title: "Return the umbrella",
   description: null,
+  grounds: ["I offer Aiko my umbrella."],
   stages: [
     {
       title: "Find Aiko",
@@ -2487,6 +2488,42 @@ test("a requested quest is written by a second call that sees only player-visibl
     assert.equal(proposalPrompt.includes(hidden), false, hidden);
   }
   assert.equal(calls[1].tools, undefined);
+});
+
+test("the quest proposal call names only NPCs the player has met or just saw", async () => {
+  const { calls, generateText } = proposalCalls([
+    {
+      narrative: "Aiko waves as Mira steps in from the rain.",
+      effects: [],
+      questProposal: "requested",
+    },
+    { questProposal: proposalCandidate },
+  ]);
+  const input = makeInput({ questProposals: { existingTitles: [] } });
+  const npc = (id, name) => ({
+    id,
+    name,
+    description: `${name} profile.`,
+    personality: [],
+    goals: [],
+    privateKnowledge: [],
+    initialRelationships: {},
+  });
+  input.session.definitionSnapshot.npcs.push(
+    npc("warden", "Warden Ashgrave"),
+    npc("kei", "Kei"),
+    npc("mira", "Mira"),
+    // "Ai" occurs inside "Aiko" and "rain": a name must match as a whole word.
+    npc("ai", "Ai"),
+  );
+  // Kei was met earlier and is now away; Warden has never been met.
+  input.session.state.world.npcPresence = { kei: "absent" };
+  await agent.runNarrator(input, { generateText });
+
+  assert.equal(calls.length, 2);
+  const names = JSON.parse(calls[1].prompt).names.npcs;
+  assert.deepEqual([...names].sort(), ["Aiko", "Kei", "Mira"]);
+  assert.equal(calls[1].prompt.includes("Warden Ashgrave"), false);
 });
 
 test("no second call without a request signal or when the server accepts no proposals", async () => {

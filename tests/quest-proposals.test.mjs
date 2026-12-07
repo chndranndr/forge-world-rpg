@@ -168,11 +168,17 @@ function makeState() {
   };
 }
 
+const EVIDENCE = {
+  playerAction: "I ask Aiko about the lost lantern.",
+  narrative: "Aiko frowns. The lantern vanished near the lighthouse.",
+};
+
 function makeCandidate(
   condition = { kind: "location", locationName: "Lighthouse" },
 ) {
   return {
     title: "Find the lantern",
+    grounds: ["I ask Aiko about the lost lantern"],
     description: null,
     stages: [
       {
@@ -209,6 +215,7 @@ function compile(candidate, overrides = {}) {
       ? { proposerNpcId: overrides.proposerNpcId }
       : { proposerNpcId: "aiko" }),
     eventId: overrides.eventId ?? "run-quest-proposal-1",
+    evidence: overrides.evidence ?? EVIDENCE,
     ...(overrides.questIds === undefined
       ? {}
       : { questIds: overrides.questIds }),
@@ -235,6 +242,7 @@ test("mapless explicit absence disqualifies a quest giver", () => {
     worldMap: undefined,
     proposerNpcId: "aiko",
     eventId: "mapless-proposal",
+    evidence: EVIDENCE,
   };
   for (const presence of ["absent", { present: false }]) {
     state.world.npcPresence = { aiko: presence };
@@ -317,6 +325,7 @@ test("repetition uses canonical issuer and ordered objective conditions, not pro
   });
   repeated.title = "A different title";
   repeated.stages[0].objectives[0].description = "Different wording.";
+  repeated.grounds = ["about the lost lantern", "vanished near the lighthouse"];
   assertQuestError("PROPOSAL_DUPLICATE", () =>
     compiler.assertProposalAllowed(
       session,
@@ -503,6 +512,7 @@ test("database proposal parsing adds only canonical event provenance", () => {
     worldMap,
     proposerNpcId: "aiko",
     eventId,
+    evidence: EVIDENCE,
   });
   const runtime = questDomain.createQuestRuntimeContext({
     sessionId: "session-1",
@@ -521,7 +531,57 @@ test("database proposal parsing adds only canonical event provenance", () => {
   assert.equal(definition.provenance.sourceEventId, eventId);
   assert.equal(definition.provenance.sequence, 4);
   assert.equal(definition.provenance.proposerNpcId, "aiko");
+  assert.deepEqual(definition.provenance.grounds, [
+    { source: "player_action", quote: "I ask Aiko about the lost lantern" },
+  ]);
+  assert.equal(Object.hasOwn(definition, "grounds"), false);
   assert.equal(definition.issuerNpcId, "aiko");
+});
+
+test("proposals must cite the committed player action of their turn", () => {
+  const fabricated = makeCandidate();
+  fabricated.grounds = ["I swear to rob the harbor bank"];
+  assertQuestError("UNGROUNDED_PROPOSAL", () => compile(fabricated));
+
+  const narrativeOnly = makeCandidate();
+  narrativeOnly.grounds = ["The lantern vanished near the lighthouse"];
+  assertQuestError("UNGROUNDED_PROPOSAL", () => compile(narrativeOnly));
+
+  const withNarrative = makeCandidate();
+  withNarrative.grounds = [
+    "about the lost lantern",
+    "vanished near the lighthouse",
+  ];
+  assert.deepEqual(compile(withNarrative).grounds, [
+    { source: "player_action", quote: "about the lost lantern" },
+    { source: "narrative", quote: "vanished near the lighthouse" },
+  ]);
+
+  // The same quote is not evidence for a different turn.
+  assertQuestError("UNGROUNDED_PROPOSAL", () =>
+    compile(makeCandidate(), {
+      evidence: { playerAction: "I rest by the fire.", narrative: "Quiet." },
+    }),
+  );
+});
+
+test("legacy proposal provenance without grounds still parses", () => {
+  const game = makeGame();
+  const worldMap = makeWorldMap();
+  const draft = compile(makeCandidate());
+  delete draft.grounds;
+  const definition = questDomain.parseQuestProposal(
+    draft,
+    { eventId: "run-quest-proposal-1", sequence: 4, proposerNpcId: "aiko" },
+    questDomain.createQuestRuntimeContext({
+      sessionId: "session-1",
+      sequence: 4,
+      turnCount: 2,
+      game: { ...game, worldMap },
+      state: makeState(),
+    }),
+  );
+  assert.equal(Object.hasOwn(definition.provenance, "grounds"), false);
 });
 
 test("compiler rejects unknown and ambiguous references", () => {

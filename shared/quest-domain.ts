@@ -1,4 +1,9 @@
 import { sceneParticipants } from "./world.js";
+import {
+  MAX_PROPOSAL_GROUNDS,
+  MAX_PROPOSAL_GROUND_LENGTH,
+  type QuestGround,
+} from "./quest-grounds.js";
 import type {
   GameDefinition,
   NpcLifecycleStatus,
@@ -95,6 +100,8 @@ export type QuestProvenance =
       sequence: number;
       actionEventId?: string;
       proposerNpcId?: string;
+      /** Verbatim evidence from the committed turn; absent on legacy proposals. */
+      grounds?: QuestGround[];
     };
 
 export interface QuestObjectiveDefinition {
@@ -1253,6 +1260,27 @@ function parseEffectList(
   );
 }
 
+function parseGrounds(raw: unknown, label: string): QuestGround[] {
+  return array(raw, label, MAX_PROPOSAL_GROUNDS, 1).map((entry, index) => {
+    const value = object(entry, `${label}[${index}]`);
+    exactKeys(value, ["source", "quote"], `${label}[${index}]`);
+    if (value.source !== "player_action" && value.source !== "narrative") {
+      fail(
+        "INVALID_SHAPE",
+        `${label}[${index}].source must be player_action or narrative.`,
+      );
+    }
+    return {
+      source: value.source,
+      quote: text(
+        value.quote,
+        `${label}[${index}].quote`,
+        MAX_PROPOSAL_GROUND_LENGTH,
+      ),
+    };
+  });
+}
+
 function parseProvenance(
   raw: unknown,
   references: QuestReferenceIndex,
@@ -1268,9 +1296,20 @@ function parseProvenance(
   if (value.kind === "proposal") {
     exactKeys(
       value,
-      ["kind", "sourceEventId", "sequence", "actionEventId", "proposerNpcId"],
+      [
+        "kind",
+        "sourceEventId",
+        "sequence",
+        "actionEventId",
+        "proposerNpcId",
+        "grounds",
+      ],
       "quest.provenance",
     );
+    const grounds =
+      value.grounds === undefined
+        ? undefined
+        : parseGrounds(value.grounds, "quest.provenance.grounds");
     const actionEventId =
       value.actionEventId === undefined
         ? undefined
@@ -1290,6 +1329,7 @@ function parseProvenance(
       sequence: integer(value.sequence, "quest.provenance.sequence"),
       ...(actionEventId === undefined ? {} : { actionEventId }),
       ...(proposerNpcId === undefined ? {} : { proposerNpcId }),
+      ...(grounds === undefined ? {} : { grounds }),
     };
   }
   fail("INVALID_SHAPE", "quest.provenance.kind must be authored or proposal.");
@@ -1313,7 +1353,10 @@ const DEFINITION_KEYS = [
   "consequences",
   "provenance",
 ] as const;
-const PROPOSAL_KEYS = DEFINITION_KEYS.filter((key) => key !== "provenance");
+const PROPOSAL_KEYS = [
+  ...DEFINITION_KEYS.filter((key) => key !== "provenance"),
+  "grounds",
+];
 
 function parseDefinition(
   raw: unknown,
@@ -1796,13 +1839,14 @@ export function parseQuestProposal(
   const questId = id(value.id, "quest.id");
   const definitionInput: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value))
-    definitionInput[key] = field;
+    if (key !== "grounds") definitionInput[key] = field;
   definitionInput.provenance = {
     kind: "proposal",
     sourceEventId: eventId,
     sequence,
     ...(actionEventId === undefined ? {} : { actionEventId }),
     ...(proposerNpcId === undefined ? {} : { proposerNpcId }),
+    ...(value.grounds === undefined ? {} : { grounds: value.grounds }),
   };
   const refsWithId = {
     ...references,

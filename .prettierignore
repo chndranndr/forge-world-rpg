@@ -8,3 +8,4 @@ AGENTS.md
 ui_kits/
 .codex/
 .claude/
+.impeccable/hook.cache.json

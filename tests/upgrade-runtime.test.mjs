@@ -159,7 +159,13 @@ function stubProvider(t, scripted, beforeRequest = () => {}) {
         planned = planned(prompt, body, scriptIndex);
       }
       if (planned) scriptIndex += 1;
-      if (planned?.questProposal && typeof planned.questProposal === "object") {
+      // { rawResponse } is sent as-is, e.g. a proposal-call repair reply.
+      if (planned && Object.hasOwn(planned, "rawResponse")) {
+        planned = planned.rawResponse;
+      } else if (
+        planned?.questProposal &&
+        typeof planned.questProposal === "object"
+      ) {
         pendingProposal = { questProposal: planned.questProposal };
         planned = { ...planned, questProposal: "requested" };
       }
@@ -1400,6 +1406,7 @@ test("runtime persists an addressed NPC quest proposal as available and rolls ba
   const candidate = {
     title: "Find the sealed route",
     description: null,
+    grounds: ["I ask Aiko for a quest."],
     stages: [
       {
         title: "Reach Morroc",
@@ -1425,6 +1432,7 @@ test("runtime persists an addressed NPC quest proposal as available and rolls ba
   };
   const invalidCandidate = structuredClone(candidate);
   invalidCandidate.title = "Find the moon archive";
+  invalidCandidate.grounds = ["I ask Aiko for a quest about the Moon Archive."];
   invalidCandidate.stages[0].objectives[0].condition.locationName =
     "Moon Archive";
   const invalidResponse = {
@@ -1433,14 +1441,22 @@ test("runtime persists an addressed NPC quest proposal as available and rolls ba
     questProposal: invalidCandidate,
   };
   let promptCount = 0;
-  stubProvider(t, [validResponse, invalidResponse, validResponse], (prompt) => {
-    assert.ok(prompt);
-    assert.deepEqual(prompt.context.actorScope, {
-      kind: "npc",
-      npcId: "aiko",
-    });
-    promptCount += 1;
-  });
+  const repeatedResponse = {
+    ...validResponse,
+    questProposal: { ...candidate, grounds: ["I ask Aiko again."] },
+  };
+  stubProvider(
+    t,
+    [validResponse, invalidResponse, repeatedResponse],
+    (prompt) => {
+      assert.ok(prompt);
+      assert.deepEqual(prompt.context.actorScope, {
+        kind: "npc",
+        npcId: "aiko",
+      });
+      promptCount += 1;
+    },
+  );
 
   const committed = await run(db, {
     sessionId,
@@ -1559,6 +1575,7 @@ test("runtime commits a player-origin quest proposal without an NPC", async (t) 
   const candidate = {
     title: "Find the sealed route",
     description: null,
+    grounds: ["I inspect the route marker."],
     stages: [
       {
         title: "Reach Morroc",
@@ -1658,6 +1675,142 @@ test("runtime commits a player-origin quest proposal without an NPC", async (t) 
   );
 });
 
+function routeMarkerProposal(grounds) {
+  return {
+    title: "Find the sealed route",
+    description: null,
+    grounds,
+    stages: [
+      {
+        title: "Reach Morroc",
+        objectives: [
+          {
+            description: "Travel to Morroc.",
+            condition: { kind: "location", locationName: "Morroc" },
+          },
+        ],
+      },
+    ],
+  };
+}
+
+test("an ungrounded quest proposal is repaired inside the run cap before commit", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-ungrounded-repaired";
+  const game = definition("runtime-ungrounded-repaired-game");
+  game.worldMap.locations[0].npcIds = [];
+  startSession(db, game, sessionId);
+  stubProvider(t, [
+    {
+      narrative: "Ren notices the route marker beyond the gate.",
+      effects: [],
+      questProposal: routeMarkerProposal(["I promised the mayor a dragon."]),
+    },
+    {
+      rawResponse: {
+        questProposal: routeMarkerProposal(["I inspect the route marker."]),
+      },
+    },
+  ]);
+  const requestId = "runtime-ungrounded-repaired-run";
+  const committed = await run(db, {
+    sessionId,
+    requestId,
+    work: { kind: "turn", input: "I inspect the route marker." },
+  });
+  assert.equal(
+    committed.run.status,
+    "committed",
+    JSON.stringify(committed.run.error),
+  );
+  const quest = db.exportSave(sessionId).quest.snapshot.definitions[0];
+  assert.deepEqual(quest.provenance.grounds, [
+    { source: "player_action", quote: "I inspect the route marker." },
+  ]);
+  const rejections = db
+    .getContextTelemetry(sessionId, requestId)
+    .trace.events.filter(
+      (event) => event.kind === "validation" && event.status === "rejected",
+    );
+  assert.deepEqual(
+    rejections.map(({ classification }) => classification),
+    ["domain_rejected"],
+  );
+});
+
+test("an ungrounded quest proposal that is never repaired is dropped and the turn commits", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-ungrounded-dropped";
+  const game = definition("runtime-ungrounded-dropped-game");
+  game.worldMap.locations[0].npcIds = [];
+  startSession(db, game, sessionId);
+  const ungrounded = {
+    rawResponse: {
+      questProposal: routeMarkerProposal(["I promised the mayor a dragon."]),
+    },
+  };
+  stubProvider(t, [
+    {
+      narrative: "Ren notices the route marker beyond the gate.",
+      effects: [],
+      questProposal: routeMarkerProposal(["I promised the mayor a dragon."]),
+    },
+    ungrounded,
+    ungrounded,
+  ]);
+  const before = db.getSession(sessionId);
+  const beforeQuest = db.exportSave(sessionId).quest;
+  const requestId = "runtime-ungrounded-dropped-run";
+  const work = { kind: "turn", input: "I inspect the route marker." };
+  const committed = await run(db, { sessionId, requestId, work });
+  assert.equal(
+    committed.run.status,
+    "committed",
+    JSON.stringify(committed.run.error),
+  );
+  const session = db.getSession(sessionId);
+  assert.equal(session.revision, before.revision + 1);
+  assert.deepEqual(
+    db
+      .getHistory(sessionId)
+      .slice(-2)
+      .map(({ role, content }) => [role, content]),
+    [
+      ["PLAYER", "I inspect the route marker."],
+      ["NARRATOR", "Ren notices the route marker beyond the gate."],
+    ],
+  );
+  // No quest was proposed or stored.
+  assert.equal(beforeQuest?.snapshot.definitions.length ?? 0, 0);
+  assert.equal(
+    db.exportSave(sessionId).quest?.snapshot.definitions.length ?? 0,
+    0,
+  );
+  const telemetry = db.getContextTelemetry(sessionId, requestId);
+  const rejections = telemetry.trace.events.filter(
+    (event) => event.kind === "validation" && event.status === "rejected",
+  );
+  assert.ok(rejections.length >= 2, String(rejections.length));
+  for (const rejection of rejections) {
+    assert.equal(rejection.classification, "domain_rejected");
+  }
+  const outcome = telemetry.trace.events.findLast(
+    (event) => event.kind === "outcome",
+  );
+  assert.equal(outcome.status, "accepted");
+
+  // Retrying the same request id returns the committed run without new writes.
+  const retry = turnApi.startSessionRun(db, {
+    sessionId,
+    requestId,
+    expectedRevision: before.revision,
+    work,
+    providerKey,
+  });
+  assert.equal(retry.status, "committed");
+  assert.deepEqual(db.getSession(sessionId), session);
+});
+
 for (const scenario of [
   {
     id: "rescue",
@@ -1700,6 +1853,7 @@ for (const scenario of [
         questProposal: {
           title: scenario.title,
           description: null,
+          grounds: [scenario.proposalInput],
           stages: [
             {
               title: scenario.title,
@@ -1758,6 +1912,20 @@ for (const scenario of [
     assert.equal(
       quest.provenance.actionEventId,
       proposalEvent.definition.provenance.actionEventId,
+    );
+    // The proposal cites the committed player message of its own run.
+    assert.deepEqual(quest.provenance.grounds, [
+      { source: "player_action", quote: scenario.proposalInput },
+    ]);
+    assert.deepEqual(
+      proposalEvent.definition.provenance.grounds,
+      quest.provenance.grounds,
+    );
+    assert.ok(
+      proposalSave.messages.some(
+        ({ role, content }) =>
+          role === "PLAYER" && content === scenario.proposalInput,
+      ),
     );
     assert.equal(
       proposalSave.quest.snapshot.progress.find(
@@ -1831,6 +1999,16 @@ for (const scenario of [
     assert.deepEqual(db.getSession(sessionId), session);
     assert.deepEqual(db.exportSave(sessionId).quest, saved.quest);
     assert.deepEqual(db.exportSave(sessionId).messages, saved.messages);
+
+    // Grounds survive export, import validation and replay into a new session.
+    const imported = db.importSave(saved);
+    assert.deepEqual(
+      db
+        .exportSave(imported.sessionId)
+        .quest.snapshot.definitions.find(({ id }) => id === quest.id).provenance
+        .grounds,
+      quest.provenance.grounds,
+    );
   });
 }
 
@@ -2307,6 +2485,7 @@ test("runtime commits dialogue and flag signals as one replayable turn batch", a
   const candidate = {
     title: "Find the sealed route",
     description: null,
+    grounds: ["I ask Aiko to open the relays."],
     stages: [
       {
         title: "Reach Morroc",
@@ -2321,6 +2500,7 @@ test("runtime commits dialogue and flag signals as one replayable turn batch", a
   };
   const firstInput = "I ask Aiko to open the relays.";
   const invalidCandidate = structuredClone(candidate);
+  invalidCandidate.grounds = ["I ask Aiko about the Moon Archive."];
   invalidCandidate.stages[0].objectives[0].condition.locationName =
     "Moon Archive";
   stubProvider(t, [
@@ -2872,6 +3052,7 @@ test("turn records structured fallback warning, ledger categories, quest proposa
   const candidate = {
     title: "Deliver the harbor letter",
     description: null,
+    grounds: ["I ask Aiko about the road."],
     stages: [
       {
         title: "Visit Morroc",

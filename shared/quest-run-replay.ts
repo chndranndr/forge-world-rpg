@@ -132,7 +132,10 @@ function verifiedEvent(event: QuestEventRecord): QuestVerifiedEvent {
     eventId: event.eventId,
     sequence: event.sequence,
     turnCount: event.turnCount,
-    definition,
+    definition:
+      provenance.grounds === undefined
+        ? definition
+        : { ...definition, grounds: provenance.grounds },
     ...(provenance.actionEventId === undefined
       ? {}
       : { actionEventId: provenance.actionEventId }),

@@ -20,6 +20,7 @@ test.after(async () => {
 const candidate = {
   title: "The missing lantern",
   description: "Find the lantern before the tide turns.",
+  grounds: ["I search the harbor for the missing lantern."],
   stages: [
     {
       title: "Search the harbor",

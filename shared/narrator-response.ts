@@ -302,6 +302,9 @@ const QuestProposalStageSchema = z.strictObject({
 
 export const QuestProposalCandidateSchema = z.strictObject({
   title: RequiredTextSchema.max(200),
+  // Verbatim quotes from this turn's player action (required at least once)
+  // and narrative. The server checks them; see shared/quest-grounds.ts.
+  grounds: z.array(RequiredTextSchema.max(300)).min(1).max(3),
   description: RequiredTextSchema.max(2_000).nullable(),
   stages: z.array(QuestProposalStageSchema).min(1).max(4),
 });

@@ -1542,6 +1542,7 @@ test("3-A4: committed giver return enables a later proposal in the same scene", 
   const candidateProposal = {
     title: "Reopened Harbor Watch",
     description: null,
+    grounds: ["I ask Keeper for a quest."],
     stages: [
       {
         title: "Check the perimeter",
@@ -1637,6 +1638,10 @@ test("3-A4: committed giver return enables a later proposal in the same scene", 
         worldMap: db.getWorldMap(dead),
         proposerNpcId: "harbor-keeper",
         eventId: "proposal-dead-test",
+        evidence: {
+          playerAction: "I ask Keeper for a quest.",
+          narrative: "The keeper asks Ren to check the harbor flags.",
+        },
       }),
     (error) => error.code === "NPC_UNAVAILABLE",
   );
@@ -1963,6 +1968,7 @@ test("mapless absent giver returns in a committed turn before a later proposal",
   const candidate = {
     title: "Harbor recovery",
     description: null,
+    grounds: ["I ask Keeper for a quest."],
     stages: [
       {
         title: "Recover strength",
@@ -2053,6 +2059,10 @@ test("mapless absent giver returns in a committed turn before a later proposal",
         worldMap: undefined,
         proposerNpcId: "harbor-keeper",
         eventId: "absent-proposal",
+        evidence: {
+          playerAction: "I ask Keeper for a quest.",
+          narrative: "Keeper asks Ren to recover.",
+        },
       }),
     (error) => error.code === "NPC_UNAVAILABLE",
   );
