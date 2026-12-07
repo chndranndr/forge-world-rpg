@@ -2007,3 +2007,38 @@ test("quest-critical flags come from open objectives of available and active que
     "offer_b",
   ]);
 });
+
+test("quest-critical facts come from open objectives only", () => {
+  const factGoal = (id, factId) =>
+    objective(id, { kind: "fact", factId, present: true });
+  const quest = (id, factId) =>
+    definition(id, {
+      stages: [
+        { id: "finish", title: "Finish", objectives: [factGoal("f", factId)] },
+      ],
+    });
+  const progress = (questId, status, stageStatus) => ({
+    questId,
+    status,
+    stages: [{ stageId: "finish", status: stageStatus, objectives: [] }],
+  });
+  const sessionState = {
+    version: 2,
+    sessionId: "session-1",
+    catalogRevision: 1,
+    lastSequence: 0,
+    turnCount: 0,
+    definitions: [
+      quest("open", "fact-open"),
+      quest("done", "fact-done"),
+      quest("failed", "fact-failed"),
+    ],
+    progress: [
+      progress("open", "active", "active"),
+      progress("done", "completed", "completed"),
+      progress("failed", "failed", "active"),
+    ],
+  };
+  assert.deepEqual(domain.questCriticalFactIds(sessionState), ["fact-open"]);
+  assert.deepEqual(domain.questCriticalFlagIds(sessionState), []);
+});

@@ -28,6 +28,7 @@ import {
   messageAuthor,
 } from "../session-view-model";
 import FieldNotesPanel, { type FieldNoteCategory } from "./FieldNotesPanel";
+import StoryRecapPanel from "./StoryRecapPanel";
 import { createUuid } from "../../shared/uuid";
 import type { Choice } from "../../shared/engine.js";
 import { type ItemDefinition, type Message } from "../types";
@@ -241,6 +242,41 @@ function questStatusLabel(status: SessionQuest["status"]): string {
       return "Ditinggalkan";
     default: {
       const exhaustive: never = status;
+      return exhaustive;
+    }
+  }
+}
+
+const QUEST_JOURNAL_GROUPS: Array<{
+  label: string;
+  statuses: SessionQuest["status"][];
+}> = [
+  { label: "Sedang berjalan", statuses: ["active"] },
+  { label: "Bisa diambil", statuses: ["available", "locked"] },
+  { label: "Selesai", statuses: ["completed"] },
+  { label: "Gagal atau ditinggalkan", statuses: ["failed", "abandoned"] },
+];
+
+function questEffectText(
+  effect: NonNullable<SessionQuest["rewards"]>[number],
+): string {
+  const target =
+    effect.kind === "relationship"
+      ? `${effect.name} (${effect.npcName ?? "seseorang"})`
+      : effect.name;
+  switch (effect.operation) {
+    case "add":
+      return effect.kind === "item"
+        ? `${target} ×${effect.amount}`
+        : `${target} +${effect.amount}`;
+    case "subtract":
+      return `${target} −${effect.amount}`;
+    case "remove":
+      return `Kehilangan ${target} ×${effect.amount}`;
+    case "set":
+      return `${target} menjadi ${effect.amount}`;
+    default: {
+      const exhaustive: never = effect.operation;
       return exhaustive;
     }
   }
@@ -1324,118 +1360,164 @@ export default function SessionView({
         {questsCurrent && visibleQuests.length === 0 && (
           <p className="hint">Belum ada misi yang diketahui.</p>
         )}
-        {visibleQuests.length > 0 && (
-          <ul className="fact-list">
-            {visibleQuests.map((quest) => {
-              const visibleStages = quest.stages.filter(
-                (stage) =>
-                  stage.status !== "locked" && stage.status !== "skipped",
-              );
-              const hasActiveAlternative =
-                quest.exclusiveGroupId !== undefined &&
-                visibleQuests.some(
-                  (other) =>
-                    other.id !== quest.id &&
-                    other.status === "active" &&
-                    other.exclusiveGroupId === quest.exclusiveGroupId,
-                );
-              const switchTargets =
-                quest.status === "active" && questsCurrent && questList
-                  ? questList.quests.filter(
-                      (target) =>
-                        target.id !== quest.id &&
-                        target.switchableFrom === quest.id,
-                    )
-                  : [];
-              return (
-                <li key={quest.id} className="fact-row">
-                  <article>
-                    <h4>{quest.title}</h4>
-                    <p className="hint">{questStatusLabel(quest.status)}</p>
-                    {quest.description && <p>{quest.description}</p>}
-                    {visibleStages.length > 0 && (
-                      <ol aria-label={`Tahapan ${quest.title}`}>
-                        {visibleStages.map((stage, stageIndex) => (
-                          <li key={stageIndex}>
-                            <strong>{stage.title}</strong>{" "}
-                            <span className="hint">
-                              {questStageStatusLabel(stage.status)}
-                            </span>
-                            {stage.objectives.length > 0 && (
-                              <ul aria-label={`Objektif ${stage.title}`}>
-                                {stage.objectives.map(
-                                  (objective, objectiveIndex) => (
-                                    <li key={objectiveIndex}>
-                                      {objective.complete
-                                        ? "Selesai"
-                                        : "Belum selesai"}
-                                      : {objective.description}
-                                    </li>
-                                  ),
+        {QUEST_JOURNAL_GROUPS.map((group) => {
+          const groupQuests = visibleQuests.filter((quest) =>
+            group.statuses.includes(quest.status),
+          );
+          if (groupQuests.length === 0) return null;
+          return (
+            <div key={group.label} className="quest-journal-group">
+              <h4>{group.label}</h4>
+              <ul className="fact-list" aria-label={group.label}>
+                {groupQuests.map((quest) => {
+                  const visibleStages = quest.stages.filter(
+                    (stage) =>
+                      stage.status !== "locked" && stage.status !== "skipped",
+                  );
+                  const hasActiveAlternative =
+                    quest.exclusiveGroupId !== undefined &&
+                    visibleQuests.some(
+                      (other) =>
+                        other.id !== quest.id &&
+                        other.status === "active" &&
+                        other.exclusiveGroupId === quest.exclusiveGroupId,
+                    );
+                  const switchTargets =
+                    quest.status === "active" && questsCurrent && questList
+                      ? questList.quests.filter(
+                          (target) =>
+                            target.id !== quest.id &&
+                            target.switchableFrom === quest.id,
+                        )
+                      : [];
+                  return (
+                    <li key={quest.id} className="fact-row">
+                      <article>
+                        <h4>{quest.title}</h4>
+                        <p className="hint">{questStatusLabel(quest.status)}</p>
+                        {quest.description && <p>{quest.description}</p>}
+                        {visibleStages.length > 0 && (
+                          <ol aria-label={`Tahapan ${quest.title}`}>
+                            {visibleStages.map((stage, stageIndex) => (
+                              <li key={stageIndex}>
+                                <strong>{stage.title}</strong>{" "}
+                                <span className="hint">
+                                  {questStageStatusLabel(stage.status)}
+                                  {stage.optional ? " · opsional" : ""}
+                                </span>
+                                {stage.objectives.length > 0 && (
+                                  <ul aria-label={`Objektif ${stage.title}`}>
+                                    {stage.objectives.map(
+                                      (objective, objectiveIndex) => (
+                                        <li key={objectiveIndex}>
+                                          {objective.complete
+                                            ? "Selesai"
+                                            : "Belum selesai"}
+                                          : {objective.description}
+                                        </li>
+                                      ),
+                                    )}
+                                  </ul>
                                 )}
-                              </ul>
-                            )}
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                    <div>
-                      {quest.status === "available" &&
-                        !hasActiveAlternative && (
-                          <button
-                            type="button"
-                            aria-label={`Terima misi ${quest.title}`}
-                            onClick={() =>
-                              void handleQuestCommand({
-                                type: "accept",
-                                questId: quest.id,
-                              })
-                            }
-                            disabled={questActionsDisabled}
-                          >
-                            Terima
-                          </button>
+                              </li>
+                            ))}
+                          </ol>
                         )}
-                      {quest.status === "active" && (
-                        <button
-                          type="button"
-                          aria-label={`Tinggalkan misi ${quest.title}`}
-                          onClick={() =>
-                            void handleQuestCommand({
-                              type: "abandon",
-                              questId: quest.id,
-                            })
-                          }
-                          disabled={questActionsDisabled}
-                        >
-                          Tinggalkan
-                        </button>
-                      )}
-                      {switchTargets.map((target) => (
-                        <button
-                          key={target.id}
-                          type="button"
-                          aria-label={`Beralih dari ${quest.title} ke ${target.title}`}
-                          onClick={() =>
-                            void handleQuestCommand({
-                              type: "switch_side",
-                              fromQuestId: quest.id,
-                              toQuestId: target.id,
-                            })
-                          }
-                          disabled={questActionsDisabled}
-                        >
-                          Beralih ke {target.title}
-                        </button>
-                      ))}
-                    </div>
-                  </article>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                        {quest.completionMode === "any" &&
+                          visibleStages.length > 1 && (
+                            <p className="hint">
+                              Selesaikan salah satu tahapan.
+                            </p>
+                          )}
+                        {[
+                          { label: "Hadiah", effects: quest.rewards },
+                          {
+                            label: "Jika gagal",
+                            effects:
+                              quest.status === "active" ||
+                              quest.status === "available"
+                                ? quest.failureConsequences
+                                : undefined,
+                          },
+                          {
+                            label: "Jika ditinggalkan",
+                            effects:
+                              quest.status === "active"
+                                ? quest.abandonConsequences
+                                : undefined,
+                          },
+                        ].map(({ label, effects }) =>
+                          effects && effects.length > 0 ? (
+                            <p key={label} className="hint">
+                              {label}: {effects.map(questEffectText).join(", ")}
+                            </p>
+                          ) : null,
+                        )}
+                        <div>
+                          {quest.status === "available" &&
+                            !hasActiveAlternative && (
+                              <button
+                                type="button"
+                                aria-label={`Terima misi ${quest.title}`}
+                                onClick={() =>
+                                  void handleQuestCommand({
+                                    type: "accept",
+                                    questId: quest.id,
+                                  })
+                                }
+                                disabled={questActionsDisabled}
+                              >
+                                Terima
+                              </button>
+                            )}
+                          {quest.status === "active" && (
+                            <button
+                              type="button"
+                              aria-label={`Tinggalkan misi ${quest.title}`}
+                              onClick={() =>
+                                void handleQuestCommand({
+                                  type: "abandon",
+                                  questId: quest.id,
+                                })
+                              }
+                              disabled={questActionsDisabled}
+                            >
+                              Tinggalkan
+                            </button>
+                          )}
+                          {switchTargets.map((target) => (
+                            <button
+                              key={target.id}
+                              type="button"
+                              aria-label={`Beralih dari ${quest.title} ke ${target.title}`}
+                              onClick={() =>
+                                void handleQuestCommand({
+                                  type: "switch_side",
+                                  fromQuestId: quest.id,
+                                  toQuestId: target.id,
+                                })
+                              }
+                              disabled={questActionsDisabled}
+                            >
+                              Beralih ke {target.title}
+                            </button>
+                          ))}
+                        </div>
+                      </article>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
       </section>
+    ),
+    recap: (
+      <StoryRecapPanel
+        sessionId={sessionId}
+        revision={record?.revision ?? null}
+      />
     ),
   };
 

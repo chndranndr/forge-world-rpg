@@ -100,7 +100,10 @@ FWORLD_BACKUP_DIR=./backups
 FWORLD_GEMINI_CONTEXT_CACHE=off   # Set "explicit" for Gemini 2.5/3 prefix caching
 FWORLD_GEMINI_SAFETY=             # Set "off" for BLOCK_NONE on direct Gemini (except civic integrity)
 FWORLD_AI_REASONING=              # "on" or "off" (also toggleable from Settings > AI)
+FWORLD_CONTEXT_POLICY=            # JSON override of narrator context limits, e.g. {"maxWorldFlags":32,"sectionChars":{"lore":4000}}
 ```
+
+`FWORLD_CONTEXT_POLICY` accepts any subset of `maxContextChars`, `maxContextTokens`, `maxRecentMessages`, `maxWorldFlags` and `sectionChars` (`npcProfiles`, `npcIdentities`, `relationships`, `inventory`, `facts`, `npcKnowledge`, `summaries`, `directorGuidance`, `lore`, `history`). The server refuses to start if it is invalid. Mandatory context, including quest-required flags and facts, is never trimmed: a turn whose mandatory context exceeds the totals fails with an explicit context error. Optional sections are filled in the order listed above. Defaults and rules are in `ContextPolicy` in `server/agent/context.ts`.
 
 For custom **OpenAI-compatible** profiles in Settings, API keys are stored in `.env` as `FWORLD_AI_KEY_<credentialId>`.
 

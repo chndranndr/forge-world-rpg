@@ -32,7 +32,8 @@ import {
   type Message,
   type WorldLocation,
 } from "../shared/types.js";
-import { canSwitchQuest, parseQuestCommand } from "../shared/quest-domain.js";
+import { parseQuestCommand } from "../shared/quest-domain.js";
+import { buildQuestJournal, buildStoryRecap } from "./quest-journal.js";
 import { normalizeNarratorSystemPrompt } from "../shared/narrator-prompt.js";
 import { MAX_LOREBOOK_BYTES } from "../shared/lore.js";
 import { sceneParticipants } from "../shared/world.js";
@@ -67,6 +68,7 @@ import {
   GeminiContextCache,
   type ContextCacheMode,
 } from "./agent/gemini-cache.js";
+import { contextPolicyFromEnv, type ContextPolicy } from "./agent/context.js";
 
 const JSON_LIMIT = 2 * 1024 * 1024;
 const LOREBOOK_IMPORT_ENVELOPE_BYTES =
@@ -122,6 +124,7 @@ interface HttpOptions {
   backupDirectory?: string;
   envFilePath?: string;
   contextCacheMode?: ContextCacheMode;
+  contextPolicy?: ContextPolicy;
 }
 
 export interface StartServerOptions {
@@ -911,6 +914,25 @@ function publicLoreEntry(
   };
 }
 
+/** NPCs present in the player's current scene (alive). */
+function playerSceneCharacters(
+  db: GameDatabase,
+  session: StoredSession,
+): string[] {
+  const worldMap = db.getWorldMap(session);
+  return worldMap
+    ? sceneParticipants(
+        worldMap,
+        session.state.world.locationId,
+        session.state.world.npcPresence,
+        session.definitionSnapshot.npcs.map((npc) => npc.id),
+        session.state.world.npcLifecycle,
+      )
+    : session.state.world.activeCharacters.filter(
+        (npcId) => session.state.world.npcLifecycle?.[npcId] !== "dead",
+      );
+}
+
 function playerWorld(db: GameDatabase, session: StoredSession) {
   const map = db.getWorldMap(session);
   const world = session.state.world;
@@ -1238,6 +1260,9 @@ export function createHttpServer(
   const contextCache = new GeminiContextCache({
     mode: resolveContextCacheMode(options.contextCacheMode),
   });
+  const contextPolicy =
+    options.contextPolicy ??
+    contextPolicyFromEnv(process.env.FWORLD_CONTEXT_POLICY);
 
   return createHttpServerNative((request, response) => {
     void (async () => {
@@ -2162,88 +2187,34 @@ export function createHttpServer(
               strictQuery(url, []);
               const session = db.getSession(id);
               if (!session) throw new NotFoundError("Session tidak ditemukan.");
-              const questState = db.getQuestSessionState(id);
-              const worldMap = db.getWorldMap(session);
-              const activeCharacters = worldMap
-                ? sceneParticipants(
-                    worldMap,
-                    session.state.world.locationId,
-                    session.state.world.npcPresence,
-                    session.definitionSnapshot.npcs.map((npc) => npc.id),
-                    session.state.world.npcLifecycle,
-                  )
-                : session.state.world.activeCharacters.filter(
-                    (npcId) =>
-                      session.state.world.npcLifecycle?.[npcId] !== "dead",
-                  );
-              const quests = questState.progress.flatMap((progress) => {
-                const definition = questState.definitions.find(
-                  (entry) => entry.id === progress.questId,
-                );
-                if (!definition) return [];
-                const switchableFrom = questState.progress.find((source) =>
-                  canSwitchQuest(
-                    questState,
-                    source.questId,
-                    definition.id,
-                    activeCharacters,
-                  ),
-                )?.questId;
-                if (progress.status === "locked" && !switchableFrom) return [];
-                if (
-                  progress.status === "available" &&
-                  definition.issuerNpcId &&
-                  !activeCharacters.includes(definition.issuerNpcId)
-                )
-                  return [];
-                return [
-                  {
-                    id: definition.id,
-                    title: definition.title,
-                    ...(definition.description === undefined
-                      ? {}
-                      : { description: definition.description }),
-                    status: progress.status,
-                    ...(switchableFrom === undefined ? {} : { switchableFrom }),
-                    ...(definition.exclusiveGroupId === undefined
-                      ? {}
-                      : { exclusiveGroupId: definition.exclusiveGroupId }),
-                    stages: progress.stages.flatMap((stage) => {
-                      if (
-                        stage.status === "locked" ||
-                        stage.status === "skipped"
-                      )
-                        return [];
-                      const spec = definition.stages.find(
-                        (entry) => entry.id === stage.stageId,
-                      );
-                      if (!spec) return [];
-                      return [
-                        {
-                          title: spec.title,
-                          status: stage.status,
-                          objectives: stage.objectives.flatMap((objective) => {
-                            const item = spec.objectives.find(
-                              (entry) => entry.id === objective.objectiveId,
-                            );
-                            return item
-                              ? [
-                                  {
-                                    description: item.description,
-                                    complete: objective.complete,
-                                  },
-                                ]
-                              : [];
-                          }),
-                        },
-                      ];
-                    }),
-                  },
-                ];
+              const quests = buildQuestJournal({
+                session,
+                questState: db.getQuestSessionState(id),
+                activeCharacters: playerSceneCharacters(db, session),
               });
               jsonResponse(response, 200, {
                 revision: session.revision,
                 quests,
+              });
+              return;
+            }
+            if (action === "recap" && method === "GET") {
+              strictQuery(url, []);
+              const session = db.getSession(id);
+              if (!session) throw new NotFoundError("Session tidak ditemukan.");
+              const questState = db.getQuestSessionState(id);
+              const journal = buildQuestJournal({
+                session,
+                questState,
+                activeCharacters: playerSceneCharacters(db, session),
+              });
+              jsonResponse(response, 200, {
+                revision: session.revision,
+                ...buildStoryRecap({
+                  questState,
+                  journal,
+                  playerMemory: db.wakeMemory(id, { audienceId: "player" }),
+                }),
               });
               return;
             }
@@ -2388,6 +2359,60 @@ export function createHttpServer(
               jsonResponse(response, 200, db.getUsageSummary(id, requestId));
               return;
             }
+            if (action === "telemetry" && method === "GET") {
+              // Developer-only: enabled by FWORLD_DEV_TELEMETRY=on. Returns
+              // sizes, counts, omission keys and usage only, never prompt
+              // text, fact text, lore ids or credentials.
+              if (process.env.FWORLD_DEV_TELEMETRY !== "on") {
+                throw new NotFoundError("Telemetry developer tidak aktif.");
+              }
+              strictQuery(url, []);
+              if (!db.getSession(id)) {
+                throw new NotFoundError("Session tidak ditemukan.");
+              }
+              const requests = db
+                .listContextTelemetryRequestIds(id, 20)
+                .flatMap((requestId) => {
+                  const telemetry = db.getContextTelemetry(id, requestId);
+                  if (!telemetry) return [];
+                  const usage = db.getUsageSummary(id, requestId);
+                  return [
+                    {
+                      requestId,
+                      contextChars: telemetry.contextChars,
+                      approximateTokens: telemetry.approximateTokens,
+                      tokenEstimateMethod: telemetry.tokenEstimateMethod,
+                      sections: Object.fromEntries(
+                        Object.entries(telemetry.sections).map(
+                          ([name, { chars, count, omitted }]) => [
+                            name,
+                            { chars, count, omitted },
+                          ],
+                        ),
+                      ),
+                      omissions: telemetry.omissions,
+                      selectedLoreCount: telemetry.selectedLoreIds.length,
+                      toolCalls: telemetry.toolCalls,
+                      repairs: telemetry.repairs,
+                      usage: {
+                        requests: usage.requests,
+                        repairs: usage.repairs,
+                        failed: usage.statuses.failed,
+                        inputTokens: usage.inputTokens,
+                        outputTokens: usage.outputTokens,
+                        cachedInputTokens: usage.cachedInputTokens,
+                        reasoningTokens: usage.reasoningTokens,
+                        totalTokens: usage.totalTokens,
+                        unknownUsageRequests: usage.unknownUsageRequests,
+                        latencyMs: usage.latencyMs,
+                        byKind: usage.byKind,
+                      },
+                    },
+                  ];
+                });
+              jsonResponse(response, 200, { requests });
+              return;
+            }
             if (action === "director" && method === "GET") {
               strictQuery(url, []);
               const session = db.getSession(id);
@@ -2457,6 +2482,7 @@ export function createHttpServer(
                       ? {}
                       : { providerBaseURL: providerConfig.baseURL }),
                     contextCache,
+                    contextPolicy,
                   }),
                 ),
               );
@@ -2488,6 +2514,7 @@ export function createHttpServer(
                       ? {}
                       : { providerBaseURL: providerConfig.baseURL }),
                     contextCache,
+                    contextPolicy,
                     enableDirector:
                       process.env.FWORLD_NARRATIVE_DIRECTOR !== "off",
                   }),
@@ -2520,6 +2547,7 @@ export function createHttpServer(
                       ? {}
                       : { providerBaseURL: providerConfig.baseURL }),
                     contextCache,
+                    contextPolicy,
                   }),
                 ),
               );

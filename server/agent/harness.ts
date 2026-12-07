@@ -28,8 +28,7 @@ import {
   type NarratorContextInput,
   type PreparedNarratorContext,
   NarratorContextError,
-  MAX_CONTEXT_CHARS,
-  MAX_CONTEXT_TOKENS,
+  DEFAULT_CONTEXT_POLICY,
 } from "./context.js";
 import type { MemoryHit, MemorySearch, ZoomMemory } from "./knowledge.js";
 import type { AgentValidation } from "./runtime.js";
@@ -406,6 +405,7 @@ export function createNarratorHarness(input: {
   let usedCheck: { key: string; result: CheckRecord } | undefined;
   let memoryResults = 0;
   let memoryChars = 0;
+  const policy = runInput.contextPolicy ?? DEFAULT_CONTEXT_POLICY;
   const baseContextChars = context.telemetry.contextChars;
   let toolContextChars = 0;
   const estimateContext = (chars: number) =>
@@ -420,7 +420,7 @@ export function createNarratorHarness(input: {
       0,
       Math.min(
         MAX_MEMORY_CHARS,
-        MAX_CONTEXT_CHARS - baseContextChars - toolContextChars,
+        policy.maxContextChars - baseContextChars - toolContextChars,
       ),
     );
     let available = 0;
@@ -428,7 +428,7 @@ export function createNarratorHarness(input: {
       const middle = Math.ceil((low + high) / 2);
       if (
         estimateContext(baseContextChars + toolContextChars + middle)
-          .approximateTokens <= MAX_CONTEXT_TOKENS
+          .approximateTokens <= policy.maxContextTokens
       ) {
         available = middle;
         low = middle + 1;
@@ -458,14 +458,14 @@ export function createNarratorHarness(input: {
     };
     contextTelemetry = telemetry;
     if (
-      contextChars > MAX_CONTEXT_CHARS ||
-      estimate.approximateTokens > MAX_CONTEXT_TOKENS
+      contextChars > policy.maxContextChars ||
+      estimate.approximateTokens > policy.maxContextTokens
     ) {
       throw new NarratorContextError(
         contextChars,
-        MAX_CONTEXT_CHARS,
+        policy.maxContextChars,
         estimate.approximateTokens,
-        MAX_CONTEXT_TOKENS,
+        policy.maxContextTokens,
         telemetry,
       );
     }

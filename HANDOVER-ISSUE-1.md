@@ -106,3 +106,11 @@ Bagian di atas adalah catatan historis. Kalimat "Phase 4 sampai 8 belum diaudit 
 - **Perbaikan:** `backupSqlite` di `server/db.ts` mencoba ulang `backup()` maksimal 5 kali untuk errcode 0, BUSY, dan LOCKED. Error lain langsung dilempar. Fungsi ini dipakai oleh `backupTo` dan `restoreFrom`.
 - **Test:** test regresi menahan transaksi tulis di koneksi sumber saat backup dimulai. Tanpa retry, test ini gagal dengan error yang sama persis. `npm.cmd run doctor` lulus 3 kali berturut-turut (465/465).
 - **Belum terbukti:** apa persisnya yang memicu BUSY di test migrasi itu sendiri, karena test itu tidak membuka transaksi tulis.
+
+## Phase 6 dan 7 (7 Desember 2026)
+
+Belum di-commit, di atas `28e0b62`. Semua verifikasi offline; tidak ada panggilan provider.
+
+- **Phase 6:** `ContextPolicy` yang bisa dikonfigurasi lewat `FWORLD_CONTEXT_POLICY` (server gagal start bila tidak valid), flag dan fakta quest-critical selalu dikirim sesuai scope, telemetri developer di `GET /api/sessions/:id/telemetry` (404 kecuali `FWORLD_DEV_TELEMETRY=on`). Tes baru: `tests/context-scaling.test.mjs`, `tests/knowledge-scope.test.mjs`, plus tambahan di `agent-framework`, `quest-domain`, `upgrade-runtime`, `upgrade-api`. Detail di [phase-6.md](docs/issue-1-recovery/phase-6.md).
+- **Phase 7:** jurnal quest berkelompok dan tab Rekap (`server/quest-journal.ts`, `GET /api/sessions/:id/recap`, `src/components/StoryRecapPanel.tsx`). Tes baru: `tests/journal-consistency.test.mjs`, `tests/persistence-roundtrip.test.mjs`. Smoke browser pada instance loopback sekali pakai, tanpa turn AI, di desktop dan mobile dengan keyboard. Detail di [phase-7.md](docs/issue-1-recovery/phase-7.md).
+- **Masih terbuka:** 6.5, 6.8, 6.9, 6.12 (butuh run provider resmi dan rubrik recall); 7.1 dan 7.6 (butuh model live); 7.7 (meninggalkan quest lewat aksi naratif belum punya kontrak narrator); 7.4 dan 7.9 (smoke alur lengkap).

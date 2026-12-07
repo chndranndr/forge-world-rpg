@@ -3926,3 +3926,203 @@ test("required world flags that cannot fit fail the turn explicitly", () => {
     contextModule.NarratorContextError,
   );
 });
+
+function publicHistory(session, count) {
+  return Array.from({ length: count }, (_, index) => ({
+    id: `history-${index}`,
+    sessionId: session.id,
+    turnId: `turn-${index}`,
+    sequence: index,
+    role: index % 2 === 0 ? "PLAYER" : "NARRATOR",
+    content: `Message ${index}: ${"rain on the window ".repeat(8)}`,
+    visibility: "public",
+    knownBy: [],
+    createdAt: "2026-10-01T00:00:00.000Z",
+  }));
+}
+
+test("context policy overrides are validated and merged onto the defaults", () => {
+  const { parseContextPolicy, contextPolicyFromEnv, DEFAULT_CONTEXT_POLICY } =
+    contextModule;
+  assert.equal(contextPolicyFromEnv(undefined), DEFAULT_CONTEXT_POLICY);
+  assert.equal(contextPolicyFromEnv("  "), DEFAULT_CONTEXT_POLICY);
+  const policy = contextPolicyFromEnv(
+    JSON.stringify({ maxWorldFlags: 8, sectionChars: { lore: 900 } }),
+  );
+  assert.equal(policy.maxWorldFlags, 8);
+  assert.equal(policy.sectionChars.lore, 900);
+  assert.equal(
+    policy.sectionChars.history,
+    DEFAULT_CONTEXT_POLICY.sectionChars.history,
+  );
+  assert.equal(policy.maxContextChars, DEFAULT_CONTEXT_POLICY.maxContextChars);
+  for (const invalid of [
+    "not json",
+    "[]",
+    JSON.stringify({ maxWorldFlag: 8 }),
+    JSON.stringify({ maxWorldFlags: 0 }),
+    JSON.stringify({ maxRecentMessages: 2.5 }),
+    JSON.stringify({ sectionChars: { secrets: 10 } }),
+    JSON.stringify({ maxContextChars: 1_000, sectionChars: { lore: 1_001 } }),
+  ]) {
+    assert.throws(
+      () => contextPolicyFromEnv(invalid),
+      contextModule.ContextPolicyError,
+      invalid,
+    );
+  }
+});
+
+test("the context policy bounds flags, dialogue and the mandatory context", () => {
+  const session = sessionWithFlags(40);
+  const base = {
+    session,
+    history: publicHistory(session, 30),
+    kind: "turn",
+    playerAction: "I wait.",
+  };
+  const policy = contextModule.parseContextPolicy({
+    maxWorldFlags: 10,
+    maxRecentMessages: 4,
+  });
+  const bounded = contextModule.buildNarratorContext({
+    ...base,
+    contextPolicy: policy,
+  });
+  const prompt = JSON.parse(bounded.prompt);
+  assert.equal(Object.keys(prompt.context.state.world.flags).length, 10);
+  assert.ok(prompt.recentMessages.length <= 4);
+  assert.ok(bounded.telemetry.omissions.includes("limit.worldFlags"));
+  assert.ok(bounded.telemetry.omissions.includes("limit.history"));
+
+  const tiny = contextModule.parseContextPolicy({ maxContextChars: 500 });
+  assert.throws(
+    () => contextModule.buildNarratorContext({ ...base, contextPolicy: tiny }),
+    (error) =>
+      error instanceof contextModule.NarratorContextError &&
+      error.maxChars === 500,
+  );
+});
+
+test("under a tight total budget, dialogue is dropped before NPC profiles", () => {
+  const session = makeSession();
+  const base = {
+    session,
+    history: publicHistory(session, 20),
+    kind: "turn",
+    playerAction: "I offer Aiko my umbrella.",
+  };
+  const full = contextModule.buildNarratorContext(base).telemetry;
+  assert.ok(full.sections.history.count > 4);
+  assert.equal(full.sections.npcProfiles.count, 1);
+  const tight = contextModule.buildNarratorContext({
+    ...base,
+    contextPolicy: contextModule.parseContextPolicy({
+      maxContextChars:
+        full.contextChars - Math.floor(full.sections.history.chars / 2),
+    }),
+  }).telemetry;
+  assert.equal(tight.sections.npcProfiles.count, 1);
+  assert.ok(tight.sections.history.count < full.sections.history.count);
+  assert.ok(tight.sections.history.omitted > 0);
+});
+
+function sessionWithQuestFacts() {
+  const session = makeSession();
+  const fact = (id, text, visibility, knownBy) => ({
+    id,
+    text,
+    visibility,
+    knownBy,
+    createdAt: "2026-10-01T00:00:00.000Z",
+    source: "story",
+  });
+  session.state.facts.push(
+    fact("q-public", "The harbor bell rang thrice.", "public", []),
+    fact("q-player", "Ren hid the ledger under the floor.", "private", [
+      "player",
+    ]),
+    fact("q-aiko", "Aiko burned the second letter.", "private", ["aiko"]),
+  );
+  return session;
+}
+
+test("quest-required facts reach the narrator in their own knowledge scope", () => {
+  const session = sessionWithQuestFacts();
+  const requiredFactIds = ["q-public", "q-player", "q-aiko", "q-missing"];
+  const base = { session, history: [], kind: "turn" };
+
+  const unranked = JSON.parse(
+    contextModule.buildNarratorContext({ ...base, playerAction: "I wait." })
+      .prompt,
+  );
+  assert.equal(JSON.stringify(unranked).includes("harbor bell"), false);
+
+  const player = contextModule.buildNarratorContext({
+    ...base,
+    playerAction: "I wait.",
+    requiredFactIds,
+  });
+  const playerFacts = JSON.parse(player.prompt).context.state.facts;
+  assert.deepEqual(
+    playerFacts.public.map(({ id }) => id),
+    ["q-public"],
+  );
+  assert.deepEqual(
+    playerFacts.playerKnown.map(({ id }) => id),
+    ["q-player"],
+  );
+  assert.equal(player.prompt.includes("second letter"), false);
+
+  const npc = contextModule.buildNarratorContext({
+    ...base,
+    playerAction: "I ask Aiko about the weather.",
+    requiredFactIds,
+  });
+  const npcPrompt = JSON.parse(npc.prompt);
+  assert.equal(npc.audience.kind, "npc");
+  assert.deepEqual(
+    npcPrompt.context.npcKnowledge.privateFactsKnown.map(({ id }) => id),
+    ["q-aiko"],
+  );
+  assert.ok(
+    npcPrompt.context.state.facts.public.some(({ id }) => id === "q-public"),
+  );
+  assert.equal(npc.prompt.includes("ledger"), false);
+});
+
+test("required facts that do not fit fail the turn instead of being dropped", () => {
+  const session = sessionWithQuestFacts();
+  session.state.facts.push(
+    ...Array.from({ length: 20 }, (_, index) => ({
+      id: `q-long-${index}`,
+      text: `${index} ${"tide ".repeat(110)}`,
+      visibility: "public",
+      knownBy: [],
+      createdAt: "2026-10-01T00:00:00.000Z",
+      source: "story",
+    })),
+  );
+  const base = {
+    session,
+    history: [],
+    kind: "turn",
+    playerAction: "I wait.",
+  };
+  const withoutRequired = contextModule.buildNarratorContext(base).telemetry;
+  const policy = contextModule.parseContextPolicy({
+    maxContextChars: withoutRequired.contextChars + 2_000,
+  });
+  assert.doesNotThrow(() =>
+    contextModule.buildNarratorContext({ ...base, contextPolicy: policy }),
+  );
+  assert.throws(
+    () =>
+      contextModule.buildNarratorContext({
+        ...base,
+        contextPolicy: policy,
+        requiredFactIds: session.state.facts.map(({ id }) => id),
+      }),
+    contextModule.NarratorContextError,
+  );
+});

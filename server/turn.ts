@@ -6,6 +6,7 @@ import {
   type DirectorTriggerReason,
 } from "../shared/narrative-director.js";
 import {
+  questCriticalFactIds,
   questCriticalFlagIds,
   type QuestCommand,
   type QuestReduction,
@@ -18,7 +19,11 @@ import type {
   WorldMap,
 } from "../shared/types.js";
 import { runNarrator } from "./agent.js";
-import { NarratorContextError, narratorParticipants } from "./agent/context.js";
+import {
+  NarratorContextError,
+  narratorParticipants,
+  type ContextPolicy,
+} from "./agent/context.js";
 import { ContextCacheError } from "./agent/gemini-cache.js";
 import type { GeminiContextCache } from "./agent/gemini-cache.js";
 import { loadNarratorKnowledge } from "./agent/knowledge.js";
@@ -355,6 +360,7 @@ export function startSessionRun(
     providerKey?: string;
     providerBaseURL?: string;
     contextCache?: GeminiContextCache;
+    contextPolicy?: ContextPolicy;
     narratorGenerateText?: typeof generateText;
     directorGenerateText?: typeof generateText;
     enableDirector?: boolean;
@@ -406,6 +412,7 @@ async function runStarted(
     providerKey?: string;
     providerBaseURL?: string;
     contextCache?: GeminiContextCache;
+    contextPolicy?: ContextPolicy;
     narratorGenerateText?: typeof generateText;
     directorGenerateText?: typeof generateText;
     enableDirector?: boolean;
@@ -475,8 +482,12 @@ async function runStarted(
           ? { directorGuidance: knowledge.directorGuidance }
           : {}),
         ...(proposalState
-          ? { requiredFlagIds: questCriticalFlagIds(proposalState) }
+          ? {
+              requiredFlagIds: questCriticalFlagIds(proposalState),
+              requiredFactIds: questCriticalFactIds(proposalState),
+            }
           : {}),
+        ...(input.contextPolicy ? { contextPolicy: input.contextPolicy } : {}),
         ...(proposalState &&
         queuedProposalCount(proposalState) < MAX_QUEUED_PROPOSALS
           ? {

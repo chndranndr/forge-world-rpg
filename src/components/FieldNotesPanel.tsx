@@ -13,6 +13,7 @@ export const FIELD_NOTE_CATEGORIES = [
   { id: "inventory", label: "Tas" },
   { id: "facts", label: "Dunia" },
   { id: "quests", label: "Misi" },
+  { id: "recap", label: "Rekap" },
 ] as const;
 
 export type FieldNoteCategory = (typeof FIELD_NOTE_CATEGORIES)[number]["id"];

@@ -162,7 +162,17 @@ export interface SessionQuestObjective {
 export interface SessionQuestStage {
   title: string;
   status: QuestStageStatus;
+  /** True when the quest can be completed without this stage. */
+  optional?: boolean;
   objectives: SessionQuestObjective[];
+}
+
+export interface SessionQuestEffect {
+  kind: "attribute" | "resource" | "relationship" | "item";
+  name: string;
+  npcName?: string;
+  operation: "add" | "subtract" | "set" | "remove";
+  amount: number;
 }
 
 export interface SessionQuest {
@@ -173,6 +183,57 @@ export interface SessionQuest {
   stages: SessionQuestStage[];
   exclusiveGroupId?: string;
   switchableFrom?: string;
+  completionMode?: "all" | "any";
+  rewards?: SessionQuestEffect[];
+  failureConsequences?: SessionQuestEffect[];
+  abandonConsequences?: SessionQuestEffect[];
+}
+
+export interface SessionRecap {
+  revision: number;
+  summaries: Array<{
+    fromSequence: number;
+    toSequence: number;
+    summary: string;
+  }>;
+  decisions: Array<{
+    sequence: number;
+    kind: "accepted" | "completed" | "failed" | "abandoned";
+    questId: string;
+    questTitle: string;
+  }>;
+  unresolved: Array<{ questId: string; questTitle: string; objective: string }>;
+}
+
+export interface DevTelemetrySection {
+  chars: number;
+  count: number;
+  omitted: number;
+}
+
+export interface DevTelemetryEntry {
+  requestId: string;
+  contextChars: number;
+  approximateTokens: number;
+  tokenEstimateMethod: string;
+  sections: Record<string, DevTelemetrySection>;
+  omissions: string[];
+  selectedLoreCount: number;
+  toolCalls: number;
+  repairs: number;
+  usage: {
+    requests: number;
+    repairs: number;
+    failed: number;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    cachedInputTokens: number | null;
+    reasoningTokens: number | null;
+    totalTokens: number | null;
+    unknownUsageRequests: number;
+    latencyMs: number | null;
+    byKind: Record<string, { requests: number; totalTokens: number | null }>;
+  };
 }
 
 export interface SessionQuestList {
@@ -665,6 +726,28 @@ export function useItem(
 
 export function getSessionQuests(sessionId: string): Promise<SessionQuestList> {
   return api(`/sessions/${encodeURIComponent(sessionId)}/quests`);
+}
+
+export function getSessionRecap(sessionId: string): Promise<SessionRecap> {
+  return api(`/sessions/${encodeURIComponent(sessionId)}/recap`);
+}
+
+/**
+ * Developer-only context telemetry. Resolves to null when the server has not
+ * enabled it (FWORLD_DEV_TELEMETRY=on), so the UI can hide the view.
+ */
+export async function getSessionDevTelemetry(
+  sessionId: string,
+): Promise<DevTelemetryEntry[] | null> {
+  try {
+    const body = await api<{ requests: DevTelemetryEntry[] }>(
+      `/sessions/${encodeURIComponent(sessionId)}/telemetry`,
+    );
+    return body.requests;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 export function commandSessionQuest(

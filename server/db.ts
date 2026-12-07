@@ -6876,6 +6876,25 @@ export class GameDatabase {
     });
   }
 
+  /** Request ids with stored context telemetry, newest first. */
+  listContextTelemetryRequestIds(sessionId: string, limit: number): string[] {
+    assertId(sessionId, "session.id");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) {
+      throw new ValidationError("Limit telemetry harus 1 sampai 200.");
+    }
+    this.#assertOpen();
+    return (
+      this.#db
+        .prepare(
+          `SELECT request_id FROM context_telemetry
+           WHERE session_id = ?
+           ORDER BY updated_at DESC, request_id DESC
+           LIMIT ?`,
+        )
+        .all(sessionId, limit) as SqlRow[]
+    ).map((row) => String(row.request_id));
+  }
+
   getContextTelemetry(
     sessionId: string,
     requestId: string,

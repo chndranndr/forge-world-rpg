@@ -3441,12 +3441,8 @@ function applyCommand(
   activateQuest(toProgress, toDefinition, eventId, sequence, context.turnCount);
 }
 
-/**
- * World flags that open objectives of available or active quests depend on,
- * in definition order. Completed and skipped stages no longer need them.
- */
-export function questCriticalFlagIds(state: QuestSessionState): string[] {
-  const flagIds = new Set<string>();
+function openQuestConditions(state: QuestSessionState): QuestCondition[] {
+  const conditions: QuestCondition[] = [];
   for (const progress of state.progress) {
     if (progress.status !== "available" && progress.status !== "active") {
       continue;
@@ -3460,12 +3456,31 @@ export function questCriticalFlagIds(state: QuestSessionState): string[] {
         ({ stageId }) => stageId === stage.id,
       )?.status;
       if (status === "completed" || status === "skipped") continue;
-      for (const { condition } of stage.objectives) {
-        if (condition.kind === "flag") flagIds.add(condition.flagId);
-      }
+      for (const { condition } of stage.objectives) conditions.push(condition);
     }
   }
+  return conditions;
+}
+
+/**
+ * World flags that open objectives of available or active quests depend on,
+ * in definition order. Completed and skipped stages no longer need them.
+ */
+export function questCriticalFlagIds(state: QuestSessionState): string[] {
+  const flagIds = new Set<string>();
+  for (const condition of openQuestConditions(state)) {
+    if (condition.kind === "flag") flagIds.add(condition.flagId);
+  }
   return [...flagIds];
+}
+
+/** Facts that open objectives of available or active quests depend on. */
+export function questCriticalFactIds(state: QuestSessionState): string[] {
+  const factIds = new Set<string>();
+  for (const condition of openQuestConditions(state)) {
+    if (condition.kind === "fact") factIds.add(condition.factId);
+  }
+  return [...factIds];
 }
 
 /** Apply one new verified event. Persist eventRecord, session, and outboxRecords atomically. */

@@ -3304,3 +3304,276 @@ test("a quest flag stored past the first 64 world flags reaches the narrator pro
   assert.equal(Object.keys(flags).length, 64);
   assert.equal("filler_69" in flags, false);
 });
+
+test("a server context policy bounds the narrator prompt of a real turn", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-context-policy";
+  const game = definition("runtime-context-policy-game");
+  game.worldMap.flags = Object.fromEntries(
+    Array.from({ length: 20 }, (_, index) => [`flag_${index}`, false]),
+  );
+  startSession(db, game, sessionId);
+  const prompts = [];
+  stubProvider(
+    t,
+    [{ narrative: "Nothing changes.", effects: [], questProposal: null }],
+    (prompt) => prompts.push(prompt),
+  );
+  const contextModule = await vite.ssrLoadModule("/server/agent/context.ts");
+  const result = await run(db, {
+    sessionId,
+    requestId: "bounded-turn",
+    work: { kind: "turn", input: "I wait." },
+    contextPolicy: contextModule.parseContextPolicy({ maxWorldFlags: 3 }),
+  });
+  assert.equal(
+    result.run.status,
+    "committed",
+    JSON.stringify(result.run.error),
+  );
+  assert.equal(Object.keys(prompts[0].context.state.world.flags).length, 3);
+});
+
+test("usage accounting reconciles every provider request of a turn, including failures and repairs", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-usage-reconcile";
+  const game = definition("runtime-usage-reconcile-game");
+  game.worldMap.locations[0].npcIds = [];
+  startSession(db, game, sessionId);
+  stubProvider(t, [
+    { rawResponse: { narrative: 42, effects: "none" } },
+    {
+      narrative: "Ren notices the route marker beyond the gate.",
+      effects: [],
+      questProposal: routeMarkerProposal(["I promised the mayor a dragon."]),
+    },
+    {
+      rawResponse: {
+        questProposal: routeMarkerProposal(["I inspect the route marker."]),
+      },
+    },
+  ]);
+  const stubbedFetch = globalThis.fetch;
+  let providerRequests = 0;
+  globalThis.fetch = (...args) => {
+    providerRequests += 1;
+    return stubbedFetch(...args);
+  };
+  const requestId = "runtime-usage-reconcile-run";
+  const committed = await run(db, {
+    sessionId,
+    requestId,
+    work: { kind: "turn", input: "I inspect the route marker." },
+  });
+  globalThis.fetch = stubbedFetch;
+  assert.equal(
+    committed.run.status,
+    "committed",
+    JSON.stringify(committed.run.error),
+  );
+  assert.equal(providerRequests, 4);
+  const usage = db.getUsageSummary(sessionId, requestId);
+  assert.equal(usage.requests, providerRequests);
+  assert.equal(usage.repairs, 2);
+  assert.equal(usage.unknownUsageRequests, 0);
+  assert.equal(usage.inputTokens, 8 * providerRequests);
+  assert.equal(usage.outputTokens, 5 * providerRequests);
+  assert.equal(usage.totalTokens, 13 * providerRequests);
+  const kinds = Object.values(usage.byKind);
+  assert.equal(
+    kinds.reduce((sum, kind) => sum + kind.requests, 0),
+    usage.requests,
+  );
+  assert.equal(
+    kinds.reduce((sum, kind) => sum + kind.totalTokens, 0),
+    usage.totalTokens,
+  );
+  assert.deepEqual(db.getUsageSummary(sessionId).requests, usage.requests);
+});
+
+test("the quest journal and recap project committed quest state without hidden data", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-journal";
+  const game = definition("runtime-journal-game");
+  game.worldMap.flags = { relay: false, gate: false, beacon: false };
+  const flagObjective = (id, flagId) => ({
+    id,
+    description: `Turn on the ${flagId}`,
+    condition: { kind: "flag", flagId, equals: true },
+  });
+  const quest = (id, overrides) => ({
+    version: 1,
+    revision: 1,
+    id,
+    title: `Quest ${id}`,
+    provenance: { kind: "authored", sourceId: game.id },
+    prerequisites: [],
+    excludesQuestIds: [],
+    rewards: [],
+    consequences: { failure: [], abandon: [] },
+    ...overrides,
+  });
+  game.questCatalog = {
+    version: 1,
+    revision: 1,
+    quests: [
+      quest("deliver", {
+        stages: [
+          {
+            id: "main",
+            title: "Main road",
+            objectives: [flagObjective("relay", "relay")],
+          },
+        ],
+        completion: { mode: "all", stageIds: ["main"] },
+        rewards: [
+          { type: "resource", targetId: "coin", operation: "add", value: 10 },
+          {
+            type: "relationship",
+            npcId: "bima",
+            relationshipId: "trust",
+            operation: "add",
+            value: 2,
+          },
+          { type: "flag", flagId: "beacon", value: true },
+        ],
+        consequences: {
+          failure: [
+            {
+              type: "resource",
+              targetId: "coin",
+              operation: "subtract",
+              value: 5,
+            },
+          ],
+          abandon: [
+            {
+              type: "relationship",
+              npcId: "aiko",
+              relationshipId: "trust",
+              operation: "subtract",
+              value: 1,
+            },
+          ],
+        },
+      }),
+      quest("watch", {
+        stages: [
+          {
+            id: "finish",
+            title: "Watch",
+            objectives: [flagObjective("gate", "gate")],
+          },
+        ],
+        completion: { mode: "all", stageIds: ["finish"] },
+      }),
+      quest("scout", {
+        stages: [
+          {
+            id: "finish",
+            title: "Scout",
+            objectives: [flagObjective("beacon-check", "gate")],
+          },
+          {
+            id: "bonus",
+            title: "Side path",
+            objectives: [flagObjective("side", "beacon")],
+          },
+        ],
+        completion: { mode: "all", stageIds: ["finish"] },
+      }),
+    ],
+  };
+  startSession(db, game, sessionId);
+  const command = async (requestId, questCommand) => {
+    const result = await run(db, {
+      sessionId,
+      requestId,
+      work: { kind: "quest_command", command: questCommand },
+    });
+    assert.equal(
+      result.run.status,
+      "committed",
+      JSON.stringify(result.run.error),
+    );
+  };
+  for (const questId of ["deliver", "watch", "scout"]) {
+    await command(`accept-${questId}`, { type: "accept", questId });
+  }
+  stubProvider(t, [
+    {
+      narrative: "The relay hums to life.",
+      effects: [{ type: "SET_FLAG", target: "relay", value: true }],
+      questProposal: null,
+    },
+  ]);
+  const turn = await run(db, {
+    sessionId,
+    requestId: "relay-on",
+    work: { kind: "turn", input: "I switch on the relay." },
+  });
+  assert.equal(turn.run.status, "committed", JSON.stringify(turn.run.error));
+  await command("abandon-watch", { type: "abandon", questId: "watch" });
+
+  const journalApi = await vite.ssrLoadModule("/server/quest-journal.ts");
+  const session = db.getSession(sessionId);
+  const questState = db.getQuestSessionState(sessionId);
+  const journal = journalApi.buildQuestJournal({
+    session,
+    questState,
+    activeCharacters: ["aiko"],
+  });
+  const byId = Object.fromEntries(journal.map((entry) => [entry.id, entry]));
+  assert.equal(byId.deliver.status, "completed");
+  assert.equal(byId.watch.status, "abandoned");
+  assert.equal(byId.scout.status, "active");
+  assert.deepEqual(
+    byId.scout.stages.map(({ title, optional }) => ({ title, optional })),
+    [
+      { title: "Scout", optional: false },
+      { title: "Side path", optional: true },
+    ],
+  );
+  assert.deepEqual(byId.deliver.rewards, [
+    { kind: "resource", name: "Coin", operation: "add", amount: 10 },
+    { kind: "relationship", name: "Trust", operation: "add", amount: 2 },
+  ]);
+  assert.deepEqual(byId.deliver.abandonConsequences, [
+    {
+      kind: "relationship",
+      name: "Trust",
+      npcName: "Aiko",
+      operation: "subtract",
+      amount: 1,
+    },
+  ]);
+  assert.equal(JSON.stringify(journal).includes("Bima"), false);
+  assert.equal(JSON.stringify(journal).includes('"beacon"'), false);
+
+  const recap = journalApi.buildStoryRecap({
+    questState,
+    journal,
+    playerMemory: db.wakeMemory(sessionId, { audienceId: "player" }),
+  });
+  assert.deepEqual(
+    recap.decisions.map(({ kind, questId }) => `${kind}:${questId}`),
+    [
+      "accepted:deliver",
+      "accepted:watch",
+      "accepted:scout",
+      "completed:deliver",
+      "abandoned:watch",
+    ],
+  );
+  assert.deepEqual(recap.unresolved, [
+    {
+      questId: "scout",
+      questTitle: "Quest scout",
+      objective: "Turn on the gate",
+    },
+  ]);
+  // The deliver reward set the beacon flag, so the optional side objective
+  // is complete and no longer an unresolved thread.
+  assert.equal(byId.scout.stages[1].objectives[0].complete, true);
+  assert.equal(JSON.stringify(recap).includes("private"), false);
+});

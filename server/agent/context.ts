@@ -40,18 +40,154 @@ const MAX_RELATIONSHIP_CATALOG = 64;
  */
 export const MAX_WORLD_FLAGS = 64;
 
-const SECTION_CHAR_LIMITS = {
-  npcProfiles: 4_500,
-  npcIdentities: 1_200,
-  relationships: 2_000,
-  inventory: 1_800,
-  facts: 1_800,
-  npcKnowledge: 1_800,
-  summaries: 2_000,
-  directorGuidance: 1_600,
-  lore: 2_600,
-  history: 3_600,
-};
+export type ContextSectionName =
+  | "npcProfiles"
+  | "npcIdentities"
+  | "relationships"
+  | "inventory"
+  | "facts"
+  | "npcKnowledge"
+  | "summaries"
+  | "directorGuidance"
+  | "lore"
+  | "history";
+
+/**
+ * Narrator context allocation policy.
+ *
+ * Mandatory context (game rules, scenario, player, canonical state, scene,
+ * required quest flags and facts, the player action) is assembled first and is
+ * never trimmed: if it exceeds `maxContextChars` or `maxContextTokens`, the
+ * turn fails with NarratorContextError. Optional sections are then added in
+ * this priority order, each up to its `sectionChars` budget and only while the
+ * whole context stays within the totals: npcProfiles, npcIdentities,
+ * relationships, inventory, facts, npcKnowledge, summaries, directorGuidance,
+ * lore, history. Recent dialogue is limited to `maxRecentMessages` messages.
+ * Optional world flags fill up to `maxWorldFlags` slots after required ones.
+ *
+ * Override per server with the FWORLD_CONTEXT_POLICY environment variable, a
+ * JSON object with any subset of these keys (see parseContextPolicy).
+ */
+export interface ContextPolicy {
+  maxContextChars: number;
+  maxContextTokens: number;
+  maxRecentMessages: number;
+  maxWorldFlags: number;
+  sectionChars: Record<ContextSectionName, number>;
+}
+
+export const DEFAULT_CONTEXT_POLICY: ContextPolicy = Object.freeze({
+  maxContextChars: MAX_CONTEXT_CHARS,
+  maxContextTokens: MAX_CONTEXT_TOKENS,
+  maxRecentMessages: MAX_RECENT_MESSAGES,
+  maxWorldFlags: MAX_WORLD_FLAGS,
+  sectionChars: Object.freeze({
+    npcProfiles: 4_500,
+    npcIdentities: 1_200,
+    relationships: 2_000,
+    inventory: 1_800,
+    facts: 1_800,
+    npcKnowledge: 1_800,
+    summaries: 2_000,
+    directorGuidance: 1_600,
+    lore: 2_600,
+    history: 3_600,
+  }),
+});
+
+const CONTEXT_POLICY_CEILINGS = {
+  maxContextChars: 4_000_000,
+  maxContextTokens: 2_000_000,
+  maxRecentMessages: 200,
+  maxWorldFlags: 4_096,
+} as const;
+
+export class ContextPolicyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ContextPolicyError";
+  }
+}
+
+function policyInteger(value: unknown, label: string, max: number): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    value > max
+  ) {
+    throw new ContextPolicyError(
+      `${label} harus bilangan bulat antara 1 dan ${max}.`,
+    );
+  }
+  return value;
+}
+
+/** Validate a partial override and merge it onto the defaults. */
+export function parseContextPolicy(raw: unknown): ContextPolicy {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ContextPolicyError("Context policy harus berupa objek JSON.");
+  }
+  const input = raw as Record<string, unknown>;
+  const topKeys = [...Object.keys(CONTEXT_POLICY_CEILINGS), "sectionChars"];
+  for (const key of Object.keys(input)) {
+    if (!topKeys.includes(key)) {
+      throw new ContextPolicyError(
+        `Kunci context policy tidak dikenal: ${key}.`,
+      );
+    }
+  }
+  const policy: ContextPolicy = {
+    ...DEFAULT_CONTEXT_POLICY,
+    sectionChars: { ...DEFAULT_CONTEXT_POLICY.sectionChars },
+  };
+  for (const key of Object.keys(CONTEXT_POLICY_CEILINGS) as Array<
+    keyof typeof CONTEXT_POLICY_CEILINGS
+  >) {
+    if (input[key] !== undefined) {
+      policy[key] = policyInteger(
+        input[key],
+        key,
+        CONTEXT_POLICY_CEILINGS[key],
+      );
+    }
+  }
+  if (input.sectionChars !== undefined) {
+    const sections = input.sectionChars;
+    if (
+      sections === null ||
+      typeof sections !== "object" ||
+      Array.isArray(sections)
+    ) {
+      throw new ContextPolicyError("sectionChars harus berupa objek.");
+    }
+    for (const [name, value] of Object.entries(sections)) {
+      if (!Object.hasOwn(policy.sectionChars, name)) {
+        throw new ContextPolicyError(`Section context tidak dikenal: ${name}.`);
+      }
+      policy.sectionChars[name as ContextSectionName] = policyInteger(
+        value,
+        `sectionChars.${name}`,
+        policy.maxContextChars,
+      );
+    }
+  }
+  return policy;
+}
+
+/** Read FWORLD_CONTEXT_POLICY; unset or empty means the defaults. */
+export function contextPolicyFromEnv(value: string | undefined): ContextPolicy {
+  if (value === undefined || value.trim() === "") return DEFAULT_CONTEXT_POLICY;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    throw new ContextPolicyError(
+      "FWORLD_CONTEXT_POLICY bukan JSON yang valid.",
+    );
+  }
+  return parseContextPolicy(raw);
+}
 
 export interface NarratorContextInput {
   session: GameSession;
@@ -66,6 +202,13 @@ export interface NarratorContextInput {
   directorGuidance?: DirectorGuidance;
   /** World flags that open quest objectives depend on; never trimmed. */
   requiredFlagIds?: readonly string[];
+  /**
+   * Facts that open quest objectives depend on. Those visible in the current
+   * knowledge scope are always sent; never trimmed.
+   */
+  requiredFactIds?: readonly string[];
+  /** Allocation policy; DEFAULT_CONTEXT_POLICY when absent. */
+  contextPolicy?: ContextPolicy;
   effectContext?: EffectContext;
   estimateTokens?: (
     chars: number,
@@ -462,11 +605,12 @@ function storySeedInstructions(seed: StorySeed): string {
 function selectWorldFlags(
   flags: Readonly<Record<string, boolean>>,
   requiredFlagIds: readonly string[],
+  maxWorldFlags: number,
 ): Record<string, boolean> {
   const required = new Set(
     requiredFlagIds.filter((id) => Object.hasOwn(flags, id)),
   );
-  let optional = MAX_WORLD_FLAGS - required.size;
+  let optional = maxWorldFlags - required.size;
   return Object.fromEntries(
     Object.entries(flags).filter(([id]) => required.has(id) || optional-- > 0),
   );
@@ -498,11 +642,12 @@ export function buildNarratorContext(
     string
   > = EMPTY_DISCOVERY_HANDLES,
 ): PreparedNarratorContext {
+  const policy = input.contextPolicy ?? DEFAULT_CONTEXT_POLICY;
   const system = effectiveNarratorSystem(input);
   if (input.playerAction.length > MAX_ACTION_CHARS) {
     throw new Error(`Aksi pemain melebihi batas ${MAX_ACTION_CHARS} karakter.`);
   }
-  const candidateHistory = input.history.slice(-MAX_RECENT_MESSAGES);
+  const candidateHistory = input.history.slice(-policy.maxRecentMessages);
   if (
     candidateHistory.some((message) => message.sessionId !== input.session.id)
   ) {
@@ -546,6 +691,7 @@ export function buildNarratorContext(
   const selectedWorldFlags = selectWorldFlags(
     state.world.flags ?? {},
     input.requiredFlagIds ?? [],
+    policy.maxWorldFlags,
   );
   const selectedDiscoveredLoreIds = (state.world.discoveredLoreIds ?? []).slice(
     0,
@@ -586,7 +732,42 @@ export function buildNarratorContext(
           fact.knownBy.includes(principalNpcId),
       )
     : [];
+  const requiredFactIds = new Set(input.requiredFactIds ?? []);
+  const toFactEntry = (fact: { id: string; text: string }) => ({
+    id: fact.id,
+    text: fact.text.slice(0, 600),
+  });
+  const requiredFacts = state.facts.filter(
+    (fact) =>
+      requiredFactIds.has(fact.id) &&
+      (fact.visibility === "public" ||
+        (principalNpcId
+          ? fact.knownBy.includes(principalNpcId)
+          : fact.knownBy.includes("player") || fact.knownBy.length === 0)),
+  );
+  const requiredPublicFacts = requiredFacts
+    .filter((fact) => fact.visibility === "public")
+    .map(toFactEntry);
+  const requiredPrivateFacts = requiredFacts.filter(
+    (fact) => fact.visibility === "private",
+  );
+  const requiredPlayerKnownFacts = principalNpcId
+    ? []
+    : requiredPrivateFacts
+        .filter((fact) => fact.knownBy.includes("player"))
+        .map(toFactEntry);
+  const requiredNarratorOnlyFacts = principalNpcId
+    ? []
+    : requiredPrivateFacts
+        .filter((fact) => fact.knownBy.length === 0)
+        .map(toFactEntry);
+  const requiredNpcFacts = principalNpcId
+    ? requiredPrivateFacts.map(toFactEntry)
+    : [];
+  const isRequiredFact = (fact: { id: string }) =>
+    requiredFacts.some((required) => required.id === fact.id);
   const factsForContext = state.facts
+    .filter((fact) => !isRequiredFact(fact))
     .filter((fact) => {
       if (!terms.length) return false;
       if (fact.visibility === "public") return true;
@@ -752,9 +933,15 @@ export function buildNarratorContext(
       }>,
       inventory: [] as Array<Record<string, unknown>>,
       facts: {
-        public: [] as Array<{ id: string; text: string }>,
-        playerKnown: [] as Array<{ id: string; text: string }>,
-        narratorOnly: [] as Array<{ id: string; text: string }>,
+        public: [...requiredPublicFacts] as Array<{ id: string; text: string }>,
+        playerKnown: [...requiredPlayerKnownFacts] as Array<{
+          id: string;
+          text: string;
+        }>,
+        narratorOnly: [...requiredNarratorOnlyFacts] as Array<{
+          id: string;
+          text: string;
+        }>,
       },
       world: {
         location: state.world.location,
@@ -783,7 +970,10 @@ export function buildNarratorContext(
       ? {
           npcId: principalNpc.id,
           privateKnowledge: [] as string[],
-          privateFactsKnown: [] as Array<{ id: string; text: string }>,
+          privateFactsKnown: [...requiredNpcFacts] as Array<{
+            id: string;
+            text: string;
+          }>,
         }
       : null,
     summaries: [] as Array<{
@@ -904,8 +1094,8 @@ export function buildNarratorContext(
       target.push(candidate);
       const measured = measure();
       if (
-        measured.contextChars > MAX_CONTEXT_CHARS ||
-        measured.approximateTokens > MAX_CONTEXT_TOKENS
+        measured.contextChars > policy.maxContextChars ||
+        measured.approximateTokens > policy.maxContextTokens
       ) {
         target.pop();
         omitted += 1;
@@ -973,15 +1163,15 @@ export function buildNarratorContext(
     repairs: 0,
   });
   if (
-    mandatory.contextChars > MAX_CONTEXT_CHARS ||
-    mandatory.approximateTokens > MAX_CONTEXT_TOKENS
+    mandatory.contextChars > policy.maxContextChars ||
+    mandatory.approximateTokens > policy.maxContextTokens
   ) {
     const telemetry = mandatoryTelemetry();
     throw new NarratorContextError(
       mandatory.contextChars,
-      MAX_CONTEXT_CHARS,
+      policy.maxContextChars,
       mandatory.approximateTokens,
-      MAX_CONTEXT_TOKENS,
+      policy.maxContextTokens,
       telemetry,
     );
   }
@@ -991,14 +1181,14 @@ export function buildNarratorContext(
     "npcProfiles",
     context.activeNpcs,
     profileCandidates,
-    SECTION_CHAR_LIMITS.npcProfiles,
+    policy.sectionChars.npcProfiles,
   );
   if (knownNpcIdentityCandidates.length) {
     addCandidates(
       "npcIdentities",
       knownNpcIdentities,
       knownNpcIdentityCandidates,
-      SECTION_CHAR_LIMITS.npcIdentities,
+      policy.sectionChars.npcIdentities,
     );
     if (knownNpcIdentities.length === 0) {
       Reflect.deleteProperty(context, "knownNpcIdentities");
@@ -1022,7 +1212,7 @@ export function buildNarratorContext(
     "relationships",
     context.state.relationships,
     relationshipCandidates,
-    SECTION_CHAR_LIMITS.relationships,
+    policy.sectionChars.relationships,
   );
 
   const inventoryCandidates = state.inventory.slice(0, 64).flatMap((entry) => {
@@ -1053,7 +1243,7 @@ export function buildNarratorContext(
     "inventory",
     context.state.inventory,
     inventoryCandidates,
-    SECTION_CHAR_LIMITS.inventory,
+    policy.sectionChars.inventory,
   );
   if (state.inventory.length > inventoryCandidates.length) {
     omissions.push("limit.inventory");
@@ -1066,10 +1256,11 @@ export function buildNarratorContext(
     "facts",
     context.state.facts.public,
     publicFacts,
-    SECTION_CHAR_LIMITS.facts,
+    policy.sectionChars.facts,
   );
   if (principalNpcId) {
     const knownFacts = principalFacts
+      .filter((fact) => !isRequiredFact(fact))
       .map((fact) => ({ fact, score: relevance(fact.text, terms) }))
       .filter(({ score }) => score > 0)
       .sort(
@@ -1084,7 +1275,7 @@ export function buildNarratorContext(
       "npcKnowledge",
       context.npcKnowledge?.privateFactsKnown ?? [],
       knownFacts,
-      SECTION_CHAR_LIMITS.npcKnowledge,
+      policy.sectionChars.npcKnowledge,
     );
     const privateKnowledge = (principalNpc?.privateKnowledge ?? [])
       .slice(0, 12)
@@ -1098,7 +1289,7 @@ export function buildNarratorContext(
         if (
           JSON.stringify(context.npcKnowledge).length +
             JSON.stringify(knowledge).length >
-          SECTION_CHAR_LIMITS.npcKnowledge
+          policy.sectionChars.npcKnowledge
         ) {
           omitted += 1;
           continue;
@@ -1106,8 +1297,8 @@ export function buildNarratorContext(
         values.push(knowledge);
         const measured = measure();
         if (
-          measured.contextChars > MAX_CONTEXT_CHARS ||
-          measured.approximateTokens > MAX_CONTEXT_TOKENS
+          measured.contextChars > policy.maxContextChars ||
+          measured.approximateTokens > policy.maxContextTokens
         ) {
           values.pop();
           omitted += 1;
@@ -1177,7 +1368,7 @@ export function buildNarratorContext(
     "summaries",
     context.summaries,
     summaryCandidates,
-    SECTION_CHAR_LIMITS.summaries,
+    policy.sectionChars.summaries,
   );
 
   if (input.directorGuidance) {
@@ -1198,9 +1389,9 @@ export function buildNarratorContext(
       const serialized = JSON.stringify(targetGuidance);
       const measured = measure();
       if (
-        serialized.length > SECTION_CHAR_LIMITS.directorGuidance ||
-        measured.contextChars > MAX_CONTEXT_CHARS ||
-        measured.approximateTokens > MAX_CONTEXT_TOKENS
+        serialized.length > policy.sectionChars.directorGuidance ||
+        measured.contextChars > policy.maxContextChars ||
+        measured.approximateTokens > policy.maxContextTokens
       ) {
         boundedArcs.pop();
         guidanceOmitted += 1;
@@ -1213,9 +1404,9 @@ export function buildNarratorContext(
       const serialized = JSON.stringify(targetGuidance);
       const measured = measure();
       if (
-        serialized.length > SECTION_CHAR_LIMITS.directorGuidance ||
-        measured.contextChars > MAX_CONTEXT_CHARS ||
-        measured.approximateTokens > MAX_CONTEXT_TOKENS
+        serialized.length > policy.sectionChars.directorGuidance ||
+        measured.contextChars > policy.maxContextChars ||
+        measured.approximateTokens > policy.maxContextTokens
       ) {
         targetCandidates.pop();
         guidanceOmitted += 1;
@@ -1259,7 +1450,7 @@ export function buildNarratorContext(
           }
         : { id: handle, discoveryCandidate: true };
     });
-  addCandidates("lore", context.lore, loreCandidates, SECTION_CHAR_LIMITS.lore);
+  addCandidates("lore", context.lore, loreCandidates, policy.sectionChars.lore);
 
   let historyOmitted = 0;
   for (const message of history.reverse()) {
@@ -1278,9 +1469,9 @@ export function buildNarratorContext(
     recentMessages.unshift(entry);
     const measured = measure();
     if (
-      JSON.stringify(recentMessages).length > SECTION_CHAR_LIMITS.history ||
-      measured.contextChars > MAX_CONTEXT_CHARS ||
-      measured.approximateTokens > MAX_CONTEXT_TOKENS
+      JSON.stringify(recentMessages).length > policy.sectionChars.history ||
+      measured.contextChars > policy.maxContextChars ||
+      measured.approximateTokens > policy.maxContextTokens
     ) {
       recentMessages.shift();
       break;
@@ -1389,6 +1580,7 @@ export function buildNarratorRepair(
   input: NarratorContextInput,
   baseTelemetry: ContextTelemetry,
 ): { prompt: string; telemetry: ContextTelemetry } {
+  const policy = input.contextPolicy ?? DEFAULT_CONTEXT_POLICY;
   const system = effectiveNarratorSystem(input);
   const base = JSON.parse(originalPrompt) as Record<string, unknown>;
   const recent = Array.isArray(base.recentMessages)
@@ -1415,8 +1607,8 @@ export function buildNarratorRepair(
   let contextChars = system.length + prompt.length;
   let tokenResult = estimate(contextChars);
   while (
-    (contextChars > MAX_CONTEXT_CHARS ||
-      tokenResult.approximateTokens > MAX_CONTEXT_TOKENS) &&
+    (contextChars > policy.maxContextChars ||
+      tokenResult.approximateTokens > policy.maxContextTokens) &&
     recent.length > 0
   ) {
     recent.shift();
@@ -1436,14 +1628,14 @@ export function buildNarratorRepair(
     },
   };
   if (
-    contextChars > MAX_CONTEXT_CHARS ||
-    tokenResult.approximateTokens > MAX_CONTEXT_TOKENS
+    contextChars > policy.maxContextChars ||
+    tokenResult.approximateTokens > policy.maxContextTokens
   ) {
     throw new NarratorContextError(
       contextChars,
-      MAX_CONTEXT_CHARS,
+      policy.maxContextChars,
       tokenResult.approximateTokens,
-      MAX_CONTEXT_TOKENS,
+      policy.maxContextTokens,
       telemetry,
     );
   }

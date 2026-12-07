@@ -1222,3 +1222,64 @@ test("session management routes start saved worlds, persist metadata, duplicate 
   });
   assert.equal((await health.json()).schemaVersion, databaseApi.SCHEMA_VERSION);
 });
+
+test("developer telemetry is off by default and, when on, exposes only sizes, counts and usage", async (t) => {
+  const { base, database, json } = await openApi(t);
+  const game = database.createGame(plainGame("telemetry-game"));
+  const session = database.startSavedSession({
+    gameId: game.id,
+    expectedGameRevision: game.revision,
+    ai: { provider: "gemini", model: "gemini-test" },
+    requestId: "telemetry-start",
+    name: "Telemetry run",
+  });
+  database.startRun({
+    sessionId: session.id,
+    requestId: "telemetry-turn",
+    inputHash: "telemetry-hash",
+    expectedRevision: session.revision,
+    kind: "turn",
+  });
+  database.saveContextTelemetry(session.id, "telemetry-turn", {
+    contextChars: 4_200,
+    approximateTokens: 1_050,
+    tokenEstimateMethod: "chars-per-4",
+    sections: {
+      facts: { chars: 300, count: 2, omitted: 1 },
+      history: { chars: 900, count: 6, omitted: 3 },
+    },
+    selectedLoreIds: [],
+    omissions: ["limit.history", "limit.worldFlags"],
+    toolCalls: 1,
+    repairs: 0,
+  });
+  const url = `${base}/sessions/${session.id}/telemetry`;
+  const previous = process.env.FWORLD_DEV_TELEMETRY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.FWORLD_DEV_TELEMETRY;
+    else process.env.FWORLD_DEV_TELEMETRY = previous;
+  });
+
+  delete process.env.FWORLD_DEV_TELEMETRY;
+  assert.equal((await fetch(url, json("GET"))).status, 404);
+
+  process.env.FWORLD_DEV_TELEMETRY = "on";
+  const response = await fetch(url, json("GET"));
+  assert.equal(response.status, 200);
+  const body = await response.json();
+  assert.equal(body.requests.length, 1);
+  const [entry] = body.requests;
+  assert.equal(entry.requestId, "telemetry-turn");
+  assert.equal(entry.contextChars, 4_200);
+  assert.deepEqual(entry.sections.history, {
+    chars: 900,
+    count: 6,
+    omitted: 3,
+  });
+  assert.deepEqual(entry.omissions, ["limit.history", "limit.worldFlags"]);
+  assert.equal(entry.selectedLoreCount, 0);
+  assert.equal("trace" in entry, false);
+  assert.equal("selectedLoreIds" in entry, false);
+  assert.equal(entry.usage.requests, 0);
+  assert.equal(entry.usage.totalTokens, null);
+});
