@@ -21,6 +21,7 @@ import {
   replayQuestRun,
 } from "../shared/quest-run-replay.js";
 import {
+  deriveWorldOutcomes,
   parsePortableWorldEvents,
   type CommittedWorldEvent,
 } from "../shared/world-events.js";
@@ -6301,7 +6302,13 @@ export class GameDatabase {
         (message) => message.role === "PLAYER",
       );
       const worldEvent: CommittedWorldEvent = {
-        version: 1,
+        version: 2,
+        outcomes: deriveWorldOutcomes({
+          before: current.state,
+          after: updated.state,
+          questBefore: previousQuest,
+          questAfter: questCommit?.snapshot ?? previousQuest,
+        }),
         sessionId,
         eventId: randomUUID(),
         runId: requestId,

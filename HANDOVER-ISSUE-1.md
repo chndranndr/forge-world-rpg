@@ -114,3 +114,10 @@ Commit `999e68b` di `master`. Semua verifikasi offline; tidak ada panggilan prov
 - **Phase 6:** `ContextPolicy` yang bisa dikonfigurasi lewat `FWORLD_CONTEXT_POLICY` (server gagal start bila tidak valid), flag dan fakta quest-critical selalu dikirim sesuai scope, telemetri developer di `GET /api/sessions/:id/telemetry` (404 kecuali `FWORLD_DEV_TELEMETRY=on`). Tes baru: `tests/context-scaling.test.mjs`, `tests/knowledge-scope.test.mjs`, plus tambahan di `agent-framework`, `quest-domain`, `upgrade-runtime`, `upgrade-api`. Detail di [phase-6.md](docs/issue-1-recovery/phase-6.md).
 - **Phase 7:** jurnal quest berkelompok dan tab Rekap (`server/quest-journal.ts`, `GET /api/sessions/:id/recap`, `src/components/StoryRecapPanel.tsx`). Tes baru: `tests/journal-consistency.test.mjs`, `tests/persistence-roundtrip.test.mjs`. Smoke browser pada instance loopback sekali pakai, tanpa turn AI, di desktop dan mobile dengan keyboard. Detail di [phase-7.md](docs/issue-1-recovery/phase-7.md).
 - **Masih terbuka:** 6.5, 6.8, 6.9, 6.12 (butuh run provider resmi dan rubrik recall); 7.1 dan 7.6 (butuh model live); 7.7 (kontrak `questIntent` sudah ada dan teruji offline; perlu cek bahwa model live benar-benar mengisinya); 7.4 dan 7.9 (smoke alur lengkap).
+
+## 3-T2 event ledger (7 Desember 2026)
+
+- Deskripsi lama 3-T2 ("asal quest dari aksi non-NPC") tertukar dengan 3-T4, yang sudah selesai. 3-T2 adalah ledger event dunia.
+- Event per run sekarang versi 2 dengan `outcomes` bertipe yang diturunkan dari selisih state yang di-commit: lokasi, lifecycle NPC, relasi, atribut, resource, item, flag, dan status quest. Tiap outcome punya visibilitas `player` atau `system`; flag dan NPC yang belum pernah dilihat pemain selalu `system`.
+- Save lama dengan event v1 tetap bisa di-import. Run yang gagal tidak menulis event.
+- Belum: janji dan konflik sebagai tipe event sendiri (sengaja, karena itu label buatan model), dan actor event masih selalu pemain.

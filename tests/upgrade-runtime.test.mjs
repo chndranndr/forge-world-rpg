@@ -3926,3 +3926,203 @@ test("a turn can abandon one quest and propose a new one", async (t) => {
   assert.ok(proposed);
   assert.equal(questStatus(db, sessionId, proposed), "available");
 });
+
+// World event ledger (issue 1, 3-T2): each committed run's event records what
+// actually changed, derived from committed state, not from model labels.
+
+function worldEventsOf(db, sessionId) {
+  return db.exportSave(sessionId).worldEvents?.events ?? [];
+}
+
+function ledgerGame(id) {
+  const game = abandonableGame(id);
+  game.worldMap.locations[0].npcIds = ["aiko"];
+  game.worldMap.flags = { gate: false };
+  return game;
+}
+
+test("a committed turn records its typed outcomes once in the world event ledger", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-ledger-outcomes";
+  startSession(db, ledgerGame("runtime-ledger-outcomes-game"), sessionId);
+  stubProvider(t, [
+    {
+      narrative: "Ren pays the toll, the gate opens and the escort begins.",
+      effects: [
+        { type: "RESOURCE_CHANGE", target: "coin", operation: "ADD", value: 2 },
+        { type: "SET_FLAG", target: "gate", value: true },
+      ],
+      questIntent: {
+        type: "accept",
+        questId: "escort",
+        quote: "I will escort the courier",
+      },
+    },
+    {
+      narrative: "Aiko falls at the gate.",
+      effects: [
+        {
+          type: "NPC_LIFECYCLE_CHANGE",
+          npcId: "aiko",
+          transition: "ALIVE_TO_DEAD",
+        },
+      ],
+    },
+  ]);
+  const first = {
+    sessionId,
+    requestId: "ledger-first",
+    work: {
+      kind: "turn",
+      input: "I will escort the courier and pay the toll.",
+    },
+  };
+  const before = db.getSession(sessionId);
+  const committed = await run(db, first);
+  assert.equal(
+    committed.run.status,
+    "committed",
+    JSON.stringify(committed.run.error),
+  );
+  const [event] = worldEventsOf(db, sessionId).filter(
+    ({ runId }) => runId === "ledger-first",
+  );
+  assert.equal(event.version, 2);
+  assert.deepEqual(
+    [...event.outcomes].sort((a, b) => a.type.localeCompare(b.type)),
+    [
+      {
+        type: "flag_changed",
+        flagId: "gate",
+        from: false,
+        to: true,
+        visibility: "system",
+      },
+      {
+        type: "quest_status_changed",
+        questId: "escort",
+        from: "available",
+        to: "active",
+        visibility: "player",
+      },
+      {
+        type: "resource_changed",
+        resourceId: "coin",
+        from: 30,
+        to: 32,
+        visibility: "player",
+      },
+    ],
+  );
+
+  // A replayed request adds no event.
+  const count = worldEventsOf(db, sessionId).length;
+  turnApi.startSessionRun(db, {
+    ...first,
+    expectedRevision: before.revision,
+    providerKey,
+  });
+  await waitForRun(db, sessionId, first.requestId);
+  assert.equal(worldEventsOf(db, sessionId).length, count);
+
+  const second = await run(db, {
+    sessionId,
+    requestId: "ledger-second",
+    work: { kind: "turn", input: "I watch over Aiko at the gate." },
+  });
+  assert.equal(
+    second.run.status,
+    "committed",
+    JSON.stringify(second.run.error),
+  );
+  const last = worldEventsOf(db, sessionId).at(-1);
+  assert.equal(last.runId, "ledger-second");
+  assert.deepEqual(
+    last.outcomes.filter(({ type }) => type === "npc_lifecycle_changed"),
+    [
+      {
+        type: "npc_lifecycle_changed",
+        npcId: "aiko",
+        from: "alive",
+        to: "dead",
+        visibility: "player",
+      },
+    ],
+  );
+
+  // Outcomes survive export and import; a v1 ledger without outcomes still imports.
+  const exported = db.exportSave(sessionId);
+  const imported = db.importSave(exported);
+  assert.deepEqual(
+    worldEventsOf(db, imported.sessionId).map(({ outcomes }) => outcomes),
+    exported.worldEvents.events.map(({ outcomes }) => outcomes),
+  );
+  const legacy = structuredClone(exported);
+  legacy.worldEvents.events = legacy.worldEvents.events.map(
+    ({ outcomes: _outcomes, ...event }) => ({ ...event, version: 1 }),
+  );
+  const legacyImport = db.importSave(legacy);
+  assert.deepEqual(
+    worldEventsOf(db, legacyImport.sessionId).map(({ version }) => version),
+    legacy.worldEvents.events.map(() => 1),
+  );
+});
+
+test("a failed run leaves no world event", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-ledger-failed";
+  startSession(db, ledgerGame("runtime-ledger-failed-game"), sessionId);
+  const invalid = { rawResponse: { narrative: 7 } };
+  stubProvider(t, [invalid, invalid, invalid]);
+  const count = worldEventsOf(db, sessionId).length;
+  const failed = await run(db, {
+    sessionId,
+    requestId: "ledger-failed",
+    work: { kind: "turn", input: "I wait." },
+  });
+  assert.equal(failed.run.status, "failed");
+  assert.equal(worldEventsOf(db, sessionId).length, count);
+});
+
+test("world outcomes about NPCs the player has not seen are internal", async () => {
+  const { deriveWorldOutcomes } = await vite.ssrLoadModule(
+    "/shared/world-events.ts",
+  );
+  const state = (lifecycle, trust) => ({
+    attributes: {},
+    resources: {},
+    inventory: [],
+    relationships: [{ npcId: "bima", values: { trust } }],
+    facts: [],
+    world: {
+      location: "Prontera",
+      time: "",
+      scene: "",
+      activeCharacters: ["aiko"],
+      npcPresence: { aiko: "present" },
+      npcLifecycle: lifecycle,
+    },
+  });
+  const quests = {
+    definitions: [],
+    progress: [],
+    lastSequence: 0,
+    turnCount: 0,
+  };
+  const outcomes = deriveWorldOutcomes({
+    before: state({}, 0),
+    after: state({ bima: "dead", aiko: "dead" }, -3),
+    questBefore: quests,
+    questAfter: quests,
+  });
+  assert.deepEqual(
+    outcomes.map(
+      ({ type, npcId, visibility }) => `${type}:${npcId}:${visibility}`,
+    ),
+    [
+      "npc_lifecycle_changed:aiko:player",
+      "npc_lifecycle_changed:bima:system",
+      "relationship_changed:bima:system",
+    ],
+  );
+});
