@@ -5,7 +5,11 @@ import {
   evaluateDirectorTrigger,
   type DirectorTriggerReason,
 } from "../shared/narrative-director.js";
-import type { QuestCommand, QuestReduction } from "../shared/quest-domain.js";
+import {
+  questCriticalFlagIds,
+  type QuestCommand,
+  type QuestReduction,
+} from "../shared/quest-domain.js";
 import type {
   GameDefinition,
   Message,
@@ -469,6 +473,9 @@ async function runStarted(
         episodicMemory: knowledge.episodicMemory,
         ...(knowledge.directorGuidance
           ? { directorGuidance: knowledge.directorGuidance }
+          : {}),
+        ...(proposalState
+          ? { requiredFlagIds: questCriticalFlagIds(proposalState) }
           : {}),
         ...(proposalState &&
         queuedProposalCount(proposalState) < MAX_QUEUED_PROPOSALS

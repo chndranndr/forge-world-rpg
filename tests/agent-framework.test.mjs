@@ -3859,3 +3859,70 @@ test("cumulative tokenBudget halts mid-tool-loop and before repairs with token_b
     "token_budget_exceeded",
   );
 });
+
+function sessionWithFlags(count, idOf = (index) => `flag-${index}`) {
+  const session = makeSession();
+  session.state.world.flags = Object.fromEntries(
+    Array.from({ length: count }, (_, index) => [idOf(index), index % 2 === 0]),
+  );
+  return session;
+}
+
+function promptFlags(context) {
+  return JSON.parse(context.prompt).context.state.world.flags;
+}
+
+test("quest-required world flags reach the narrator even past the first 64", () => {
+  const session = sessionWithFlags(100);
+  const base = { session, history: [], kind: "turn", playerAction: "I wait." };
+
+  const unranked = contextModule.buildNarratorContext(base);
+  assert.equal(Object.keys(promptFlags(unranked)).length, 64);
+  assert.equal("flag-90" in promptFlags(unranked), false);
+
+  const ranked = contextModule.buildNarratorContext({
+    ...base,
+    requiredFlagIds: ["flag-90", "flag-missing"],
+  });
+  const flags = promptFlags(ranked);
+  assert.equal(flags["flag-90"], true);
+  assert.equal("flag-missing" in flags, false);
+  assert.equal(Object.keys(flags).length, 64);
+  assert.ok(ranked.telemetry.omissions.includes("limit.worldFlags"));
+});
+
+test("required world flags are never trimmed to the optional flag limit", () => {
+  const session = sessionWithFlags(100);
+  const requiredFlagIds = Array.from(
+    { length: 80 },
+    (_, index) => `flag-${index + 20}`,
+  );
+  const context = contextModule.buildNarratorContext({
+    session,
+    history: [],
+    kind: "turn",
+    playerAction: "I wait.",
+    requiredFlagIds,
+  });
+  assert.deepEqual(
+    Object.keys(promptFlags(context)).sort(),
+    [...requiredFlagIds].sort(),
+  );
+});
+
+test("required world flags that cannot fit fail the turn explicitly", () => {
+  const longId = (index) =>
+    `required-flag-${String(index).padStart(6, "0")}-${"x".repeat(40)}`;
+  const session = sessionWithFlags(12_000, longId);
+  const base = { session, history: [], kind: "turn", playerAction: "I wait." };
+
+  assert.doesNotThrow(() => contextModule.buildNarratorContext(base));
+  assert.throws(
+    () =>
+      contextModule.buildNarratorContext({
+        ...base,
+        requiredFlagIds: Object.keys(session.state.world.flags),
+      }),
+    contextModule.NarratorContextError,
+  );
+});

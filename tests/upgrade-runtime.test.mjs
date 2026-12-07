@@ -3230,3 +3230,77 @@ test("cumulative token budget failure leaves SQLite state unchanged and records 
     .trace.events.find((event) => event.kind === "outcome");
   assert.equal(outcome.classification, "token_budget_exceeded");
 });
+
+test("a quest flag stored past the first 64 world flags reaches the narrator prompt", async (t) => {
+  const db = withDb(t);
+  const sessionId = "runtime-required-flag";
+  const game = definition("runtime-required-flag-game");
+  game.worldMap.flags = {
+    ...Object.fromEntries(
+      Array.from({ length: 70 }, (_, index) => [`filler_${index}`, false]),
+    ),
+    vault_open: false,
+  };
+  game.questCatalog = {
+    version: 1,
+    revision: 1,
+    quests: [
+      {
+        version: 1,
+        revision: 1,
+        id: "open-vault",
+        title: "Open the vault",
+        provenance: { kind: "authored", sourceId: game.id },
+        prerequisites: [],
+        excludesQuestIds: [],
+        stages: [
+          {
+            id: "finish",
+            title: "Finish",
+            objectives: [
+              {
+                id: "open",
+                description: "Open the vault",
+                condition: { kind: "flag", flagId: "vault_open", equals: true },
+              },
+            ],
+          },
+        ],
+        completion: { mode: "all", stageIds: ["finish"] },
+        rewards: [],
+        consequences: { failure: [], abandon: [] },
+      },
+    ],
+  };
+  startSession(db, game, sessionId);
+  const accepted = await run(db, {
+    sessionId,
+    requestId: "accept-open-vault",
+    work: {
+      kind: "quest_command",
+      command: { type: "accept", questId: "open-vault" },
+    },
+  });
+  assert.equal(accepted.run.status, "committed");
+  const prompts = [];
+  stubProvider(
+    t,
+    [{ narrative: "The vault stays shut.", effects: [], questProposal: null }],
+    (prompt) => prompts.push(prompt),
+  );
+  const result = await run(db, {
+    sessionId,
+    requestId: "look-at-vault",
+    work: { kind: "turn", input: "I study the vault door." },
+  });
+  assert.equal(
+    result.run.status,
+    "committed",
+    JSON.stringify(result.run.error),
+  );
+  assert.equal(prompts.length, 1);
+  const flags = prompts[0].context.state.world.flags;
+  assert.equal(flags.vault_open, false);
+  assert.equal(Object.keys(flags).length, 64);
+  assert.equal("filler_69" in flags, false);
+});

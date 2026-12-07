@@ -1955,3 +1955,55 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("quest-critical flags come from open objectives of available and active quests", () => {
+  const flagGoal = (id, flagId) =>
+    objective(id, { kind: "flag", flagId, equals: true });
+  const twoStage = (id, firstFlag, secondFlag) =>
+    definition(id, {
+      stages: [
+        { id: "first", title: "First", objectives: [flagGoal("a", firstFlag)] },
+        {
+          id: "second",
+          title: "Second",
+          objectives: [
+            flagGoal("b", secondFlag),
+            objective("c", { kind: "location", locationId: "harbor" }),
+          ],
+        },
+      ],
+      completion: { mode: "all", stageIds: ["first", "second"] },
+    });
+  const progress = (questId, status, firstStage, secondStage) => ({
+    questId,
+    status,
+    stages: [
+      { stageId: "first", status: firstStage, objectives: [] },
+      { stageId: "second", status: secondStage, objectives: [] },
+    ],
+  });
+  const sessionState = {
+    version: 2,
+    sessionId: "session-1",
+    catalogRevision: 1,
+    lastSequence: 0,
+    turnCount: 0,
+    definitions: [
+      twoStage("active", "done_flag", "open_flag"),
+      twoStage("offered", "offer_a", "offer_b"),
+      twoStage("finished", "old_a", "old_b"),
+      twoStage("locked", "locked_a", "locked_b"),
+    ],
+    progress: [
+      progress("active", "active", "completed", "active"),
+      progress("offered", "available", "locked", "locked"),
+      progress("finished", "completed", "completed", "completed"),
+      progress("locked", "locked", "locked", "locked"),
+    ],
+  };
+  assert.deepEqual(domain.questCriticalFlagIds(sessionState), [
+    "open_flag",
+    "offer_a",
+    "offer_b",
+  ]);
+});

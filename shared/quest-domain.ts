@@ -3441,6 +3441,33 @@ function applyCommand(
   activateQuest(toProgress, toDefinition, eventId, sequence, context.turnCount);
 }
 
+/**
+ * World flags that open objectives of available or active quests depend on,
+ * in definition order. Completed and skipped stages no longer need them.
+ */
+export function questCriticalFlagIds(state: QuestSessionState): string[] {
+  const flagIds = new Set<string>();
+  for (const progress of state.progress) {
+    if (progress.status !== "available" && progress.status !== "active") {
+      continue;
+    }
+    const definition = state.definitions.find(
+      ({ id }) => id === progress.questId,
+    );
+    if (!definition) continue;
+    for (const stage of definition.stages) {
+      const status = progress.stages.find(
+        ({ stageId }) => stageId === stage.id,
+      )?.status;
+      if (status === "completed" || status === "skipped") continue;
+      for (const { condition } of stage.objectives) {
+        if (condition.kind === "flag") flagIds.add(condition.flagId);
+      }
+    }
+  }
+  return [...flagIds];
+}
+
 /** Apply one new verified event. Persist eventRecord, session, and outboxRecords atomically. */
 export function reduceQuestSession(
   rawSession: unknown,
