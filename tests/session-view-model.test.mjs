@@ -7,7 +7,7 @@ let model;
 
 test.before(async () => {
   vite = await createServer({
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   model = await vite.ssrLoadModule("/src/session-view-model.ts");

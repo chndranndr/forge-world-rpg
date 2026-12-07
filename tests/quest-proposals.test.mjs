@@ -7,7 +7,9 @@ let compiler;
 let questDomain;
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   [compiler, questDomain] = await Promise.all([
     server.ssrLoadModule("/server/quest-proposals.ts"),

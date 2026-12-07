@@ -14,7 +14,7 @@ let engine;
 
 test.before(async () => {
   vite = await createServer({
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   api = await vite.ssrLoadModule("/server/db.ts");
@@ -1818,7 +1818,7 @@ test("schema v10 opens without optional session start receipts and preserves gam
       "-e",
       `
     import { createServer } from "vite";
-    const vite = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+    const vite = await createServer({ server: { middlewareMode: true, hmr: false, ws: false }, appType: "custom" });
     try {
       const { GameDatabase } = await vite.ssrLoadModule("/server/db.ts");
       const db = new GameDatabase(process.argv[1]);

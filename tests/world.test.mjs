@@ -6,7 +6,9 @@ let server;
 let world;
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   world = await server.ssrLoadModule("/shared/world.ts");
 });

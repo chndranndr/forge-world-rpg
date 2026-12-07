@@ -25,7 +25,9 @@ const emptyTemplate = {
 };
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   drafts = await server.ssrLoadModule("/src/world-drafts.ts");
   validation = await server.ssrLoadModule("/shared/validation.ts");

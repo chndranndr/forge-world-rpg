@@ -35,7 +35,7 @@ let turnApi;
 test.before(async () => {
   server = await createServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   const loaded = await Promise.all([

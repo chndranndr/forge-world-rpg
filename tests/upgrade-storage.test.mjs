@@ -15,7 +15,7 @@ let narratorPrompt;
 
 test.before(async () => {
   vite = await createServer({
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   api = await vite.ssrLoadModule("/server/db.ts");

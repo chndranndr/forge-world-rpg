@@ -23,7 +23,7 @@ let validationApi;
 test.before(async () => {
   vite = await createViteServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   [

@@ -7,3 +7,4 @@ AGENTS.md
 # Design handoff archive is preserved verbatim as the visual contract.
 ui_kits/
 .codex/
+.claude/

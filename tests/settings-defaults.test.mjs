@@ -12,7 +12,7 @@ const originalLocalStorage = Object.getOwnPropertyDescriptor(
 
 test.before(async () => {
   vite = await createServer({
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   defaults = await vite.ssrLoadModule("/src/ai-defaults.ts");

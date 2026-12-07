@@ -9,7 +9,7 @@ let ConfirmDialog;
 
 test.before(async () => {
   vite = await createServer({
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   ({ default: ConfirmDialog } = await vite.ssrLoadModule(

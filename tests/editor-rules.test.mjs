@@ -50,7 +50,9 @@ function baseGame(id) {
 }
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   db = await server.ssrLoadModule("/src/db.ts");
 });

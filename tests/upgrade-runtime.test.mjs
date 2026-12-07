@@ -15,7 +15,7 @@ let turnApi;
 test.before(async () => {
   vite = await createServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   [databaseApi, turnApi] = await Promise.all([

@@ -82,7 +82,7 @@ let turnApi;
 test.before(async () => {
   vite = await createServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   globalThis.fetch = async () => {

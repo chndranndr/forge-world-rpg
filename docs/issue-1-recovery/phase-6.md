@@ -4,6 +4,12 @@
 
 Keys 6.1 to 6.12 follow the issue's seven tasks then five acceptance criteria. Policy work can begin with fixtures. Full context and cost signoff needs Phase 3 to 5 contracts and complete accounting.
 
+**Update 2026-12-07 (`master` @ `9312b7e`, `SCHEMA_VERSION = 14`).** Phase 6 work has not started; no row below changed status. The Phase 4 and 5 prerequisites that several rows wait on now exist offline:
+
+- 6.3: Director and OptMem paths now carry session and principal scope (`selectDirectorGuidance`, `buildMemoryScopeKey`, `wakeMemory`/`recallMemory`/`zoomMemory`). The cross-principal adversarial tests in this row can now be written against them.
+- 6.6: `ai_requests.kind` now includes `narrative_director` and `memory_compress`, and `getUsageSummary().byKind` reports them. Per-attempt reconciliation across all kinds is still unverified.
+- 6.2 and 6.10: `server/agent/context.ts` still takes the first 64 world flags in insertion order (`Object.entries(state.world.flags ?? {}).slice(0, 64)`).
+
 | Key and criterion                                                                            | Status and evidence                                                                                                    | Missing requirement, action and verification                                                                                                                                 |
 | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 6.1 Allocation policy across rules, scene, entities, state, quests/arcs, memory and dialogue | PARTIAL. `server/agent/context.ts:27-30,804-899,904-1136`.                                                             | Replace fixed-only limits with documented configurable allocations. Test each priority and overflow with quest, arc and memory fixtures.                                     |

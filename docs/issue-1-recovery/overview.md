@@ -29,3 +29,15 @@ Follow seed input through `src/components/CreateWorld.tsx`, `src/world-drafts.ts
 Keep SQLite as source of truth, model output as proposals, session and NPC visibility isolated, and free text available. Do not add a new agent framework, mandatory vector database, or Python subprocess without separate justification. Use the `how` skill before changing unfamiliar subsystems, `typescript-best-practices` for TypeScript, `interrogate` for contested designs, and `unslop` for prose. Keep a decision trail for migration and acceptance decisions. Use Babysit only for a requested PR-status task.
 
 Future safe offline commands and their limits are in [testing](testing.md). Never make a paid provider call without explicit authorization. Live provider quality and browser usability require separate signoff, not a substituted fixture.
+
+## Issue checkbox reconciliation
+
+As of 2026-12-07, every Phase 2 and Phase 3 box in issue 1 is checked. The rows in [Phase 2](phase-2.md) and [Phase 3](phase-3.md) still report PARTIAL, and the phase files hold the more specific evidence. The checks were not removed. The gaps below are the strongest reasons to treat these boxes as unaccepted:
+
+- 3-T4: proposal prose can expose NPC-private knowledge, and no fix is claimed. This is a privacy defect, not missing live evidence.
+- 3-T2: world events have no grounding for actions, promises or conflicts that do not come from an NPC.
+- 3-T5: narrative beats are not modelled apart from quest stages. Phase 4 Director candidate beats may cover this, but no test links the two.
+- 2-T3: generated seeds default to empty stats and items.
+- 3-A7: rollback to v10 is unverified.
+
+Phase 4 and 5 boxes were checked only where the row is IMPLEMENTED_OFFLINE, the cited test file passed on 2026-12-07, and the criterion does not need real-model behaviour or live measurement.

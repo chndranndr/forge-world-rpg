@@ -6,7 +6,7 @@ import { createServer } from "vite";
 
 test("frontend starts and renders app and narrative dialogue", async (t) => {
   const server = await createServer({
-    server: { port: 0, open: false },
+    server: { port: 0, open: false, hmr: false, ws: false },
   });
   try {
     await server.listen();

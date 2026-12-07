@@ -6,7 +6,9 @@ let server;
 let domain;
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   domain = await server.ssrLoadModule("/shared/quest-domain.ts");
 });

@@ -7,7 +7,9 @@ let engine;
 let sharedEngine;
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   engine = await server.ssrLoadModule("/src/engine.ts");
   sharedEngine = await server.ssrLoadModule("/shared/engine.ts");

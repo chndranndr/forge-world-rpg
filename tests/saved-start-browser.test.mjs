@@ -126,7 +126,7 @@ test(
     });
 
     vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: "custom",
     });
     const [{ GameDatabase }, { createHttpServer }] = await Promise.all([

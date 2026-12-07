@@ -162,7 +162,9 @@ function probeTool() {
 }
 
 test("openrouter chat: canonical narrator schema is strict-compatible", async () => {
-  const server = await createServer({ server: { port: 0, open: false } });
+  const server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   try {
     const { NarratorResponseSchema } = await server.ssrLoadModule(
       "/shared/narrator-response.ts",
@@ -231,7 +233,9 @@ test("openrouter chat: canonical narrator schema is strict-compatible", async ()
 });
 
 test("canonical nested narrator effects, tools, limits and usage across pinned adapters", async () => {
-  const server = await createServer({ server: { port: 0, open: false } });
+  const server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   try {
     const { NarratorResponseSchema } = await server.ssrLoadModule(
       "/shared/narrator-response.ts",

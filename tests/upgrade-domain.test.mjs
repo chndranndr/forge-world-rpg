@@ -10,7 +10,9 @@ let validation;
 let template;
 
 test.before(async () => {
-  server = await createServer({ server: { port: 0, open: false } });
+  server = await createServer({
+    server: { port: 0, open: false, hmr: false, ws: false },
+  });
   await server.listen();
   engine = await server.ssrLoadModule("/shared/engine.ts");
   lore = await server.ssrLoadModule("/shared/lore.ts");

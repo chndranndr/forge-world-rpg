@@ -17,7 +17,7 @@ let questProposalApi;
 test.before(async () => {
   vite = await createServer({
     configFile: false,
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   [databaseApi, serverApi, questStorageApi, questTurnApi, questProposalApi] =
