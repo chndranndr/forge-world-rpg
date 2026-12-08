@@ -36,7 +36,7 @@ As of 2026-12-07, every Phase 2 and Phase 3 box in issue 1 is checked. The rows 
 
 - 3-T4: closed offline on 2026-12-07 by evidence grounding. Proposals must quote this turn's committed player action (see [Phase 3](phase-3.md)). This is evidence citation, not semantic entailment, and live coherence is unverified. Proposal prose privacy was already closed by construction. An earlier version of this list wrongly called it an open privacy defect.
 - 3-T2: closed offline on 2026-12-07. The earlier wording here ("no grounding for actions, promises or conflicts that do not come from an NPC") mixed it up with 3-T4, which already lets a player-origin action ground a quest. 3-T2 is the event ledger: each committed run's world event (v2) now records typed outcomes derived from the committed state diff, with player or system visibility. Promises and conflicts are not separate event types, and the actor is always the player (see [Phase 3](phase-3.md)).
-- 3-T5: narrative beats are not modelled apart from quest stages. Phase 4 Director candidate beats may cover this, but no test links the two.
+- 3-T5: closed offline on 2026-12-07 with a test, no code change. Director beats (Phase 4) are modelled apart from quest stages; a runtime test now links quest branches and beats (see [Phase 3](phase-3.md)).
 - 2-T3: generated seeds default to empty stats and items.
 - 3-A7: rollback to v10 is unverified.
 

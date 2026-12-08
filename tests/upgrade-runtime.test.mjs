@@ -4126,3 +4126,221 @@ test("world outcomes about NPCs the player has not seen are internal", async () 
     ],
   );
 });
+
+// Branches and narrative beats together (issue 1, 3-T5): quest stages branch
+// and reconverge in the reducer, and Director beats gated on quest completion
+// follow whichever branch the committed state took.
+
+function branchingGame(id) {
+  const game = definition(id);
+  game.worldMap.locations[0].npcIds = [];
+  game.worldMap.flags = { bridge: false, ford: false };
+  const quest = (questId, title, overrides) => ({
+    version: 1,
+    revision: 1,
+    id: questId,
+    title,
+    provenance: { kind: "authored", sourceId: game.id },
+    prerequisites: [],
+    excludesQuestIds: [],
+    rewards: [],
+    consequences: { failure: [], abandon: [] },
+    ...overrides,
+  });
+  const flagStage = (stageId, flagId, excludes) => ({
+    id: stageId,
+    title: `Cross by ${flagId}`,
+    excludesStageIds: [excludes],
+    objectives: [
+      {
+        id: `${stageId}-done`,
+        description: `Use the ${flagId}.`,
+        condition: { kind: "flag", flagId, equals: true },
+      },
+    ],
+  });
+  const sideQuest = (questId, flagId, rival) =>
+    quest(questId, `Side with the ${questId}`, {
+      excludesQuestIds: [rival],
+      stages: [
+        {
+          id: "join",
+          title: "Join",
+          objectives: [
+            {
+              id: "join-done",
+              description: `Use the ${flagId}.`,
+              condition: { kind: "flag", flagId, equals: true },
+            },
+          ],
+        },
+      ],
+      completion: { mode: "all", stageIds: ["join"] },
+    });
+  game.questCatalog = {
+    version: 1,
+    revision: 1,
+    quests: [
+      quest("crossing", "Cross the river", {
+        stages: [
+          flagStage("bridge", "bridge", "ford"),
+          flagStage("ford", "ford", "bridge"),
+        ],
+        completion: { mode: "any", stageIds: ["bridge", "ford"] },
+      }),
+      sideQuest("guards", "bridge", "smugglers"),
+      sideQuest("smugglers", "ford", "guards"),
+    ],
+  };
+  return game;
+}
+
+function branchingDirector(sessionId) {
+  const beat = (id, dependencies) => ({
+    id,
+    summary: `Beat ${id}.`,
+    triggerHint: "When the river is behind Ren.",
+    status: "proposed",
+    requiredNpcIds: [],
+    requiredLocationIds: [],
+    dependencies,
+    visibility: "public",
+    knownBy: [],
+  });
+  return {
+    version: 1,
+    sessionId,
+    lastEvaluatedTurn: 0,
+    lastDirectorTurn: 0,
+    lastDirectorRevision: 1,
+    stagnationTurns: 0,
+    trajectoryNote: "The river splits the road.",
+    arcs: [
+      {
+        id: "arc-river",
+        title: "The River",
+        status: "active",
+        phase: "rising",
+        conflict: "The road is cut by the river.",
+        stakes: "Who controls the crossing.",
+        pacing: "urgent",
+        unresolvedThreads: [],
+        candidateBeats: [
+          beat("beat-reunion", ["crossing"]),
+          beat("beat-guards", ["guards"]),
+          beat("beat-smugglers", ["smugglers"]),
+        ],
+        npcAgendas: [],
+        provenance: {
+          createdAtTurn: 0,
+          updatedAtTurn: 0,
+          triggerReason: "major_world_change",
+          runId: "branching-director-run",
+          revision: 1,
+        },
+      },
+    ],
+    questCandidates: [],
+    rejectedProposalsCount: 0,
+  };
+}
+
+function guidedBeatIds(prompt) {
+  return (prompt.context.directorGuidance?.arcs ?? [])
+    .flatMap(({ candidateBeats }) => candidateBeats)
+    .map(({ id }) => id)
+    .sort();
+}
+
+async function playBranch(t, db, path) {
+  const sessionId = `runtime-branch-${path}`;
+  // Both paths start from the same game, so their definitions are comparable.
+  startSession(db, branchingGame("runtime-branch-game"), sessionId);
+  db.saveNarrativeDirectorState(branchingDirector(sessionId));
+  const side = path === "bridge" ? "guards" : "smugglers";
+  for (const questId of ["crossing", side]) {
+    const accepted = await run(db, {
+      sessionId,
+      requestId: `${path}-accept-${questId}`,
+      skipDirector: true,
+      work: { kind: "quest_command", command: { type: "accept", questId } },
+    });
+    assert.equal(
+      accepted.run.status,
+      "committed",
+      JSON.stringify(accepted.run.error),
+    );
+  }
+  const prompts = [];
+  stubProvider(
+    t,
+    [
+      {
+        narrative: `Ren crosses by the ${path}.`,
+        effects: [{ type: "SET_FLAG", target: path, value: true }],
+      },
+      { narrative: "Ren walks on.", effects: [] },
+    ],
+    (prompt) => prompts.push(prompt),
+  );
+  for (const [index, input] of [
+    `I cross by the ${path}.`,
+    "I walk on.",
+  ].entries()) {
+    const turn = await run(db, {
+      sessionId,
+      requestId: `${path}-turn-${index}`,
+      skipDirector: true,
+      work: { kind: "turn", input },
+    });
+    assert.equal(turn.run.status, "committed", JSON.stringify(turn.run.error));
+  }
+  return { sessionId, prompts };
+}
+
+test("quest branches reconverge and Director beats follow the committed branch", async (t) => {
+  const db = withDb(t);
+  const bridge = await playBranch(t, db, "bridge");
+  const ford = await playBranch(t, db, "ford");
+
+  for (const [path, played, side, rival] of [
+    ["bridge", bridge, "guards", "smugglers"],
+    ["ford", ford, "smugglers", "guards"],
+  ]) {
+    const quests = db.getQuestSessionState(played.sessionId);
+    const status = (questId) =>
+      quests.progress.find((entry) => entry.questId === questId)?.status;
+    const stages = Object.fromEntries(
+      quests.progress
+        .find((entry) => entry.questId === "crossing")
+        .stages.map(({ stageId, status: stageStatus }) => [
+          stageId,
+          stageStatus,
+        ]),
+    );
+    const other = path === "bridge" ? "ford" : "bridge";
+    // One branch completes, the other is skipped, and the quest reconverges.
+    assert.equal(stages[path], "completed");
+    assert.equal(stages[other], "skipped");
+    assert.equal(status("crossing"), "completed");
+    assert.equal(status(side), "completed");
+    assert.notEqual(status(rival), "completed");
+    // Before the crossing no beat is eligible; afterwards the shared beat and
+    // only this branch's side beat are.
+    assert.deepEqual(guidedBeatIds(played.prompts[0]), []);
+    assert.deepEqual(
+      guidedBeatIds(played.prompts[1]),
+      [`beat-${side}`, "beat-reunion"].sort(),
+    );
+  }
+
+  // Both paths keep the same definitions and beats; only progress differs.
+  assert.deepEqual(
+    db.getQuestSessionState(bridge.sessionId).definitions,
+    db.getQuestSessionState(ford.sessionId).definitions,
+  );
+  assert.deepEqual(
+    db.getNarrativeDirectorState(bridge.sessionId).arcs[0].candidateBeats,
+    db.getNarrativeDirectorState(ford.sessionId).arcs[0].candidateBeats,
+  );
+});

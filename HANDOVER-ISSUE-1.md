@@ -121,3 +121,10 @@ Commit `999e68b` di `master`. Semua verifikasi offline; tidak ada panggilan prov
 - Event per run sekarang versi 2 dengan `outcomes` bertipe yang diturunkan dari selisih state yang di-commit: lokasi, lifecycle NPC, relasi, atribut, resource, item, flag, dan status quest. Tiap outcome punya visibilitas `player` atau `system`; flag dan NPC yang belum pernah dilihat pemain selalu `system`.
 - Save lama dengan event v1 tetap bisa di-import. Run yang gagal tidak menulis event.
 - Belum: janji dan konflik sebagai tipe event sendiri (sengaja, karena itu label buatan model), dan actor event masih selalu pemain.
+
+## 3-T5 beats dan cabang (8 Desember 2026)
+
+- Deskripsi lama ("narrative beats belum dimodelkan") keliru: beat Director sudah ada sejak Phase 4. Yang kurang hanya bukti bahwa cabang quest dan beat bekerja bersama.
+- Tes runtime baru memainkan dua cabang eksklusif dari satu game: beat bersama muncul di kedua jalur setelah quest selesai, beat khusus cabang hanya di jalurnya, dan definisi serta beat identik di kedua jalur. Tidak ada perubahan kode produk.
+- Batasan: dependensi beat selalu all-of; beat untuk cabang yang tidak dipilih tetap `proposed` dan memakan satu dari 4 slot sampai Director membuangnya.
+
