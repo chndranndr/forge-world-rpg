@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { renameSync, rmSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
@@ -2299,7 +2300,14 @@ export class GameDatabase {
   #summaryRetryTimer: ReturnType<typeof setTimeout> | undefined;
   #summaryMaintenanceRunning = false;
 
-  constructor(databasePath: string) {
+  // snapshotBeforeMigration is off only for a staged restore copy: the
+  // backup it was copied from is already the way back.
+  constructor(
+    databasePath: string,
+    {
+      snapshotBeforeMigration = true,
+    }: { snapshotBeforeMigration?: boolean } = {},
+  ) {
     if (typeof databasePath !== "string" || !databasePath.trim()) {
       throw new ValidationError("Path database wajib diisi.");
     }
@@ -2309,7 +2317,7 @@ export class GameDatabase {
     // replace it with a backup while the server is still running.
     try {
       this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-      this.#migrate();
+      this.#migrate(snapshotBeforeMigration);
     } catch (error) {
       this.#db.close();
       throw error;
@@ -3087,7 +3095,31 @@ export class GameDatabase {
     ensureMemoryStorage(this.#db);
   }
 
-  #migrate(): void {
+  // Migrations run in place and no binary can downgrade a file, so an older
+  // file is copied aside first: `<db>.pre-v<N>.sqlite` opens in the binary
+  // that wrote it. One copy per source version, refreshed by each attempt so
+  // it holds the latest pre-upgrade data. If the copy fails, nothing migrates.
+  #snapshotBeforeMigration(version: number): void {
+    const snapshotPath = `${this.#path}.pre-v${version}.sqlite`;
+    const stagePath = `${snapshotPath}.partial-${randomUUID()}`;
+    try {
+      this.#db.prepare("VACUUM INTO ?").run(stagePath);
+      renameSync(stagePath, snapshotPath);
+    } catch (error) {
+      rmSync(stagePath, { force: true });
+      throw new DatabaseError(
+        `Snapshot sebelum migrasi gagal ditulis ke ${snapshotPath}; database tidak diubah. ${error instanceof Error ? error.message : String(error)}`,
+        "MIGRATION_SNAPSHOT",
+      );
+    }
+    console.info("[fworld] Database schema lama disalin sebelum migrasi.", {
+      from: version,
+      to: SCHEMA_VERSION,
+      snapshot: snapshotPath,
+    });
+  }
+
+  #migrate(snapshotBeforeMigration: boolean): void {
     const version = Number(
       (this.#db.prepare("PRAGMA user_version").get() as SqlRow).user_version,
     );
@@ -3118,6 +3150,9 @@ export class GameDatabase {
         `Database schema ${version} tidak didukung.`,
         "SCHEMA_VERSION",
       );
+    }
+    if (snapshotBeforeMigration && version > 0 && version < SCHEMA_VERSION) {
+      this.#snapshotBeforeMigration(version);
     }
     const missingTables =
       version === 0 ? [] : this.#missingSchemaTables(version);
@@ -8290,7 +8325,9 @@ export class GameDatabase {
       source.close();
     }
     try {
-      const staged = new GameDatabase(stagePath);
+      const staged = new GameDatabase(stagePath, {
+        snapshotBeforeMigration: false,
+      });
       try {
         const integrity = staged.#db
           .prepare("PRAGMA quick_check")

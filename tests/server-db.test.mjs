@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, renameSync, rmSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -4215,4 +4221,61 @@ test("a migration that fails part-way leaves the old schema and data in place", 
   renameSync(databasePath, `${databasePath}.refused`);
   renameSync(`${databasePath}.refused`, databasePath);
   assert.deepEqual(schemaSnapshot(databasePath), before);
+});
+
+function snapshotFiles(directory) {
+  return readdirSync(directory).filter((name) => name.includes(".pre-v"));
+}
+
+function rewindToV10(databasePath) {
+  const raw = new DatabaseSync(databasePath);
+  raw.exec(
+    "DROP TRIGGER session_start_result_tombstone; DROP TABLE session_start_results; DROP TABLE world_events; PRAGMA user_version = 10;",
+  );
+  raw.close();
+}
+
+// An in-place upgrade leaves the user no way back unless the old file is kept,
+// so the first open by a newer binary copies it aside before migrating.
+test("upgrading an older database keeps a snapshot the old binary can open", async (t) => {
+  const { db, databasePath, directory, track } = withDb(t);
+  assert.deepEqual(snapshotFiles(directory), []);
+  start(db);
+  db.close();
+  rewindToV10(databasePath);
+  const before = schemaSnapshot(databasePath);
+
+  const upgraded = new api.GameDatabase(databasePath);
+  track(upgraded);
+  assert.equal(schemaSnapshot(databasePath).version, api.SCHEMA_VERSION);
+  assert.deepEqual(snapshotFiles(directory), ["fworld.sqlite.pre-v10.sqlite"]);
+  const snapshotPath = join(directory, "fworld.sqlite.pre-v10.sqlite");
+  assert.deepEqual(schemaSnapshot(snapshotPath), before);
+
+  // Opening an up-to-date file again copies nothing.
+  upgraded.close();
+  track(new api.GameDatabase(databasePath));
+  assert.deepEqual(snapshotFiles(directory), ["fworld.sqlite.pre-v10.sqlite"]);
+
+  // Restoring an old backup migrates a staged copy; the backup itself is the
+  // way back, so no snapshot is left beside the restored file.
+  const restorePath = join(directory, "restored", "fworld.sqlite");
+  track(await api.GameDatabase.restoreFrom(snapshotPath, restorePath));
+  assert.deepEqual(snapshotFiles(join(directory, "restored")), []);
+});
+
+test("an upgrade whose snapshot cannot be written leaves the database untouched", (t) => {
+  const { db, databasePath, directory } = withDb(t);
+  start(db);
+  db.close();
+  rewindToV10(databasePath);
+  mkdirSync(join(directory, "fworld.sqlite.pre-v10.sqlite"));
+  const before = schemaSnapshot(databasePath);
+
+  assert.throws(
+    () => new api.GameDatabase(databasePath),
+    (error) => error.code === "MIGRATION_SNAPSHOT",
+  );
+  assert.deepEqual(schemaSnapshot(databasePath), before);
+  assert.deepEqual(snapshotFiles(directory), ["fworld.sqlite.pre-v10.sqlite"]);
 });
