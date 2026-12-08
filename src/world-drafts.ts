@@ -120,6 +120,43 @@ export function buildSeededDraft(
         : { goal: candidate.player.goal }),
     },
     npcs: candidate.characters.map(seededNpc),
+    // Proposed stats and items become ordinary definitions the author can
+    // edit like any other; nothing marks them as generated.
+    attributes: candidate.attributes.map((attribute, index) => ({
+      id: `attr-${index + 1}`,
+      name: attribute.name,
+      ...(attribute.description === undefined
+        ? {}
+        : { description: attribute.description }),
+      min: attribute.min,
+      max: attribute.max,
+      defaultValue: attribute.value,
+    })),
+    resources: candidate.resources.map((resource, index) => ({
+      id: `res-${index + 1}`,
+      name: resource.name,
+      ...(resource.description === undefined
+        ? {}
+        : { description: resource.description }),
+      min: 0,
+      ...(resource.max === undefined ? {} : { max: resource.max }),
+      initialValue: resource.initialValue,
+    })),
+    items: candidate.items.map((item, index) => ({
+      id: `item-${index + 1}`,
+      name: item.name,
+      ...(item.description === undefined
+        ? {}
+        : { description: item.description }),
+      stackable: item.quantity > 1 || item.consumable,
+      consumable: item.consumable,
+      effects: [],
+      tags: [],
+    })),
+    startingInventory: candidate.items.map((item, index) => ({
+      itemId: `item-${index + 1}`,
+      quantity: item.quantity,
+    })),
   };
 }
 

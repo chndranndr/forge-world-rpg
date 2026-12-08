@@ -46,6 +46,31 @@ const SeedSchema = z.object({
   goals: z.array(z.string()),
   milestones: z.array(z.string()),
   tensions: z.array(z.string()),
+  attributes: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string().nullable(),
+      min: z.number().int(),
+      max: z.number().int(),
+      value: z.number().int(),
+    }),
+  ),
+  resources: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string().nullable(),
+      max: z.number().int().nullable(),
+      initialValue: z.number().int(),
+    }),
+  ),
+  items: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string().nullable(),
+      quantity: z.number().int(),
+      consumable: z.boolean(),
+    }),
+  ),
 });
 
 const MODE_INSTRUCTIONS: Record<StorySeedMode, string> = {
@@ -62,6 +87,7 @@ const SYSTEM_PROMPT = [
   "Return exactly one JSON object matching the requested schema and nothing else.",
   "The world must be immediately playable from the premise alone: a named player character, a vivid setting, worldRules that state how this world actually works (what is possible, what it costs, what society enforces), an opening hook that ends on a concrete situation the player can act on, and 2-4 named characters with their own motives.",
   "Also return 1-4 tensions: specific conflicts, debts, rivalries or scarcities that already exist and can escalate once the player touches them. A tension is pressure, not a quest step.",
+  "Also propose the player's starting stats and belongings: 0-4 attributes (integer min < max, value within that range), 0-3 resources such as money or supplies (integer initialValue at least 0, max null when unbounded), and 0-4 starting items (integer quantity 1-99, consumable true for things used up on use). Use distinct names in each list and fit them to the setting; return empty arrays when the world needs none.",
   "Goals and milestones are narrative direction for the narrator, never instructions that force the player's actions. Never script, narrate, or decide what the player does.",
   "Write all prose in Bahasa Indonesia unless the premise is clearly written in another language, then match the premise's language.",
   "Keep every field short enough for the schema limit: title at most 200 characters, description 1200, setting 3000, worldRules 1200, openingHook 1500, character descriptions 800, goals, milestones and tensions 240 each. Return at most 4 tensions.",

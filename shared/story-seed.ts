@@ -41,6 +41,36 @@ export interface StorySeed {
   tensions?: string[];
 }
 
+export const MAX_SEED_ATTRIBUTES = 4;
+export const MAX_SEED_RESOURCES = 3;
+export const MAX_SEED_ITEMS = 4;
+export const MAX_SEED_STAT_VALUE = 1_000;
+export const MAX_SEED_ITEM_QUANTITY = 99;
+
+// Proposed stats and starting items. They become ordinary attribute,
+// resource, item and starting-inventory definitions with generated ids.
+export interface StorySeedAttribute {
+  name: string;
+  description?: string;
+  min: number;
+  max: number;
+  value: number;
+}
+
+export interface StorySeedResource {
+  name: string;
+  description?: string;
+  max?: number;
+  initialValue: number;
+}
+
+export interface StorySeedItem {
+  name: string;
+  description?: string;
+  quantity: number;
+  consumable: boolean;
+}
+
 export interface StorySeedCharacter {
   name: string;
   role?: string;
@@ -66,6 +96,9 @@ export interface WorldSeedCandidate {
   milestones: string[];
   // Live pressures that can escalate, never a scripted quest line.
   tensions: string[];
+  attributes: StorySeedAttribute[];
+  resources: StorySeedResource[];
+  items: StorySeedItem[];
 }
 
 export type WorldSeedRequest = {
@@ -151,6 +184,154 @@ function textList(
   return value.map((entry, index) =>
     text(entry, `${label}[${index}]`, maxChars),
   );
+}
+
+function integer(
+  value: unknown,
+  label: string,
+  min: number,
+  max: number,
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < min ||
+    value > max
+  ) {
+    throw new WorldSeedShapeError(
+      `${label} harus bilangan bulat ${min} sampai ${max}.`,
+    );
+  }
+  return value;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+// Names become editor labels, so two entries of one kind may not share a name.
+function boundedList<T extends { name: string }>(
+  value: unknown,
+  label: string,
+  maxItems: number,
+  parseEntry: (entry: Record<string, unknown>, label: string) => T,
+): T[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) {
+    throw new WorldSeedShapeError(`${label} harus array.`);
+  }
+  if (value.length > maxItems) {
+    throw new WorldSeedShapeError(`${label} maksimal ${maxItems} entri.`);
+  }
+  const names = new Set<string>();
+  return value.map((raw, index) => {
+    const entryLabel = `${label}[${index}]`;
+    const entry = parseEntry(record(raw, entryLabel), entryLabel);
+    const key = entry.name.toLocaleLowerCase();
+    if (names.has(key)) {
+      throw new WorldSeedShapeError(`${entryLabel} memakai nama ganda.`);
+    }
+    names.add(key);
+    return entry;
+  });
+}
+
+function parseSeedAttribute(
+  value: Record<string, unknown>,
+  label: string,
+): StorySeedAttribute {
+  onlyKeys(value, ["name", "description", "min", "max", "value"], label);
+  const description = optionalText(
+    value.description,
+    `${label}.description`,
+    MAX_SEED_CHARACTER_TEXT_CHARS,
+  );
+  const min = integer(
+    value.min,
+    `${label}.min`,
+    -MAX_SEED_STAT_VALUE,
+    MAX_SEED_STAT_VALUE,
+  );
+  const max = integer(
+    value.max,
+    `${label}.max`,
+    -MAX_SEED_STAT_VALUE,
+    MAX_SEED_STAT_VALUE,
+  );
+  if (min >= max) {
+    throw new WorldSeedShapeError(`${label}.min harus lebih kecil dari max.`);
+  }
+  return {
+    name: text(value.name, `${label}.name`, MAX_SEED_NAME_CHARS),
+    ...(description === undefined ? {} : { description }),
+    min,
+    max,
+    value: clamp(
+      integer(
+        value.value,
+        `${label}.value`,
+        -MAX_SEED_STAT_VALUE,
+        MAX_SEED_STAT_VALUE,
+      ),
+      min,
+      max,
+    ),
+  };
+}
+
+function parseSeedResource(
+  value: Record<string, unknown>,
+  label: string,
+): StorySeedResource {
+  onlyKeys(value, ["name", "description", "max", "initialValue"], label);
+  const description = optionalText(
+    value.description,
+    `${label}.description`,
+    MAX_SEED_CHARACTER_TEXT_CHARS,
+  );
+  const max =
+    value.max === undefined || value.max === null
+      ? undefined
+      : integer(value.max, `${label}.max`, 1, MAX_SEED_STAT_VALUE);
+  const initialValue = integer(
+    value.initialValue,
+    `${label}.initialValue`,
+    0,
+    MAX_SEED_STAT_VALUE,
+  );
+  return {
+    name: text(value.name, `${label}.name`, MAX_SEED_NAME_CHARS),
+    ...(description === undefined ? {} : { description }),
+    ...(max === undefined ? {} : { max }),
+    initialValue:
+      max === undefined ? initialValue : Math.min(initialValue, max),
+  };
+}
+
+function parseSeedItem(
+  value: Record<string, unknown>,
+  label: string,
+): StorySeedItem {
+  onlyKeys(value, ["name", "description", "quantity", "consumable"], label);
+  const description = optionalText(
+    value.description,
+    `${label}.description`,
+    MAX_SEED_CHARACTER_TEXT_CHARS,
+  );
+  if (typeof value.consumable !== "boolean") {
+    throw new WorldSeedShapeError(`${label}.consumable harus boolean.`);
+  }
+  return {
+    name: text(value.name, `${label}.name`, MAX_SEED_NAME_CHARS),
+    ...(description === undefined ? {} : { description }),
+    quantity: integer(
+      value.quantity,
+      `${label}.quantity`,
+      1,
+      MAX_SEED_ITEM_QUANTITY,
+    ),
+    consumable: value.consumable,
+  };
 }
 
 export function isStorySeedMode(value: unknown): value is StorySeedMode {
@@ -259,6 +440,9 @@ export function parseWorldSeedCandidate(raw: unknown): WorldSeedCandidate {
       "goals",
       "milestones",
       "tensions",
+      "attributes",
+      "resources",
+      "items",
     ],
     "Kandidat draft",
   );
@@ -335,6 +519,24 @@ export function parseWorldSeedCandidate(raw: unknown): WorldSeedCandidate {
       MAX_SEED_MILESTONES,
     ),
     tensions,
+    attributes: boundedList(
+      value.attributes,
+      "candidate.attributes",
+      MAX_SEED_ATTRIBUTES,
+      parseSeedAttribute,
+    ),
+    resources: boundedList(
+      value.resources,
+      "candidate.resources",
+      MAX_SEED_RESOURCES,
+      parseSeedResource,
+    ),
+    items: boundedList(
+      value.items,
+      "candidate.items",
+      MAX_SEED_ITEMS,
+      parseSeedItem,
+    ),
   };
 }
 

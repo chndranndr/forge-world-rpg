@@ -71,6 +71,9 @@ function candidate(overrides = {}) {
       "Guild pelayaran menutup dermaga setiap air pasang.",
       "Mira menyembunyikan isi paket dari semua orang.",
     ],
+    attributes: [],
+    resources: [],
+    items: [],
     ...overrides,
   };
 }
@@ -541,4 +544,176 @@ test("narrator system prompt and context elevate storySeed mode rules above untr
     assert.equal(result.response.effects.length, 1);
     assert.deepEqual(result.response.choices, []);
   }
+});
+
+// 2-T3: a seed may propose a few stats and starting items, which become
+// ordinary attribute, resource, item and starting-inventory definitions.
+const seededStats = {
+  attributes: [
+    {
+      name: "Kecermatan",
+      description: "Membaca cap dan tulisan tangan.",
+      min: 0,
+      max: 10,
+      value: 6,
+    },
+    { name: "Stamina", description: null, min: 0, max: 10, value: 4 },
+  ],
+  resources: [
+    { name: "Koin", description: "Upah kurir.", max: null, initialValue: 12 },
+  ],
+  items: [
+    {
+      name: "Paket tak bertuan",
+      description: "Dibungkus kain lilin, tanpa cap guild.",
+      quantity: 1,
+      consumable: false,
+    },
+    { name: "Roti kering", description: null, quantity: 3, consumable: true },
+  ],
+};
+
+test("a seed's proposed stats and items become ordinary playable definitions", () => {
+  const picked = seed.parseWorldSeedCandidate(candidate(seededStats));
+  const storySeed = seed.seedFromCandidate(picked, {
+    premise: "Kurir menemukan paket yang tidak pernah sampai.",
+    mode: "guided",
+  });
+  const draft = drafts.buildSeededDraft(picked, storySeed, {
+    id: "seeded-stats",
+    updatedAt: "2026-12-08T00:00:00.000Z",
+  });
+  assert.deepEqual(validation.validateDefinition(draft), []);
+  assert.deepEqual(validation.validatePlayability(draft), []);
+  assert.deepEqual(
+    draft.attributes.map(({ id, name, min, max, defaultValue }) => ({
+      id,
+      name,
+      min,
+      max,
+      defaultValue,
+    })),
+    [
+      { id: "attr-1", name: "Kecermatan", min: 0, max: 10, defaultValue: 6 },
+      { id: "attr-2", name: "Stamina", min: 0, max: 10, defaultValue: 4 },
+    ],
+  );
+  assert.equal(
+    draft.attributes[0].description,
+    "Membaca cap dan tulisan tangan.",
+  );
+  assert.deepEqual(
+    draft.resources.map(({ id, name, min, max, initialValue }) => ({
+      id,
+      name,
+      min,
+      max,
+      initialValue,
+    })),
+    [{ id: "res-1", name: "Koin", min: 0, max: undefined, initialValue: 12 }],
+  );
+  assert.deepEqual(
+    draft.items.map(({ id, name, stackable, consumable, effects }) => ({
+      id,
+      name,
+      stackable,
+      consumable,
+      effects,
+    })),
+    [
+      {
+        id: "item-1",
+        name: "Paket tak bertuan",
+        stackable: false,
+        consumable: false,
+        effects: [],
+      },
+      {
+        id: "item-2",
+        name: "Roti kering",
+        stackable: true,
+        consumable: true,
+        effects: [],
+      },
+    ],
+  );
+  assert.deepEqual(draft.startingInventory, [
+    { itemId: "item-1", quantity: 1 },
+    { itemId: "item-2", quantity: 3 },
+  ]);
+});
+
+test("seed stats and items are bounded and normalized", () => {
+  const parse = (overrides) =>
+    seed.parseWorldSeedCandidate(candidate({ ...seededStats, ...overrides }));
+  // Older candidates without these fields parse with none.
+  const {
+    attributes: _a,
+    resources: _r,
+    items: _i,
+    ...withoutStats
+  } = candidate();
+  const legacy = seed.parseWorldSeedCandidate(withoutStats);
+  assert.deepEqual(
+    [legacy.attributes, legacy.resources, legacy.items],
+    [[], [], []],
+  );
+  // A starting value outside the range is clamped into it.
+  assert.equal(
+    parse({
+      attributes: [
+        { name: "Nyali", description: null, min: 1, max: 5, value: 9 },
+      ],
+    }).attributes[0].value,
+    5,
+  );
+  assert.throws(
+    () =>
+      parse({
+        attributes: [
+          { name: "Nyali", description: null, min: 5, max: 1, value: 3 },
+        ],
+      }),
+    /min/,
+  );
+  assert.throws(
+    () =>
+      parse({
+        attributes: [1, 2, 3, 4, 5].map((index) => ({
+          name: `Stat ${index}`,
+          description: null,
+          min: 0,
+          max: 10,
+          value: 5,
+        })),
+      }),
+    /maksimal/,
+  );
+  assert.throws(
+    () =>
+      parse({
+        items: [
+          { name: "Roti", description: null, quantity: 1, consumable: true },
+          { name: "roti", description: null, quantity: 2, consumable: true },
+        ],
+      }),
+    /ganda/,
+  );
+  assert.throws(
+    () =>
+      parse({
+        items: [
+          { name: "Roti", description: null, quantity: 0, consumable: true },
+        ],
+      }),
+    /quantity/,
+  );
+  assert.equal(
+    parse({
+      resources: [
+        { name: "Koin", description: null, max: 10, initialValue: 11 },
+      ],
+    }).resources[0].initialValue,
+    10,
+  );
 });

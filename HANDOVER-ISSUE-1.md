@@ -128,3 +128,9 @@ Commit `999e68b` di `master`. Semua verifikasi offline; tidak ada panggilan prov
 - Tes runtime baru memainkan dua cabang eksklusif dari satu game: beat bersama muncul di kedua jalur setelah quest selesai, beat khusus cabang hanya di jalurnya, dan definisi serta beat identik di kedua jalur. Tidak ada perubahan kode produk.
 - Batasan: dependensi beat selalu all-of; beat untuk cabang yang tidak dipilih tetap `proposed` dan memakan satu dari 4 slot sampai Director membuangnya.
 
+## 2-T3 stats dan item dari seed (8 Desember 2026)
+
+- Seed sekarang boleh mengusulkan maksimal 4 atribut, 3 resource, dan 4 item awal. Ketiganya jadi definisi biasa (`attr-N`, `res-N`, `item-N`) plus inventori awal, dan lolos `validateDefinition` serta `validatePlayability`.
+- Nilai di luar rentang dipotong ke rentang; bentuk salah, nama ganda, dan daftar kelebihan ditolak. Kandidat lama tanpa field ini tetap terbaca dengan daftar kosong.
+- Lorebook tidak dihasilkan seed; itu tetap referensi pack eksternal.
+- Belum diverifikasi: apakah model sungguhan mengusulkan stats yang koheren.
