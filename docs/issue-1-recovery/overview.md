@@ -38,6 +38,6 @@ As of 2026-12-07, every Phase 2 and Phase 3 box in issue 1 is checked. The rows 
 - 3-T2: closed offline on 2026-12-07. The earlier wording here ("no grounding for actions, promises or conflicts that do not come from an NPC") mixed it up with 3-T4, which already lets a player-origin action ground a quest. 3-T2 is the event ledger: each committed run's world event (v2) now records typed outcomes derived from the committed state diff, with player or system visibility. Promises and conflicts are not separate event types, and the actor is always the player (see [Phase 3](phase-3.md)).
 - 3-T5: closed offline on 2026-12-07 with a test, no code change. Director beats (Phase 4) are modelled apart from quest stages; a runtime test now links quest branches and beats (see [Phase 3](phase-3.md)).
 - 2-T3: closed offline on 2026-12-08. A seed can now propose bounded attributes, resources and starting items that become ordinary definitions (see [Phase 2](phase-2.md)). Lorebooks stay external pack refs. Live coherence of proposed stats is unverified.
-- 3-A7: rollback to v10 is unverified.
+- 3-A7: closed offline on 2026-12-08. Refusal and failed-migration rollback are tested, and rollback was proven once with the real v12 binary (see [Phase 3](phase-3.md)). No v10 binary exists in git history. Rollback still depends on a backup taken by the old binary before upgrading.
 
 Phase 4 and 5 boxes were checked only where the row is IMPLEMENTED_OFFLINE, the cited test file passed on 2026-12-07, and the criterion does not need real-model behaviour or live measurement.

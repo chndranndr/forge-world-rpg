@@ -2305,8 +2305,15 @@ export class GameDatabase {
     }
     this.#path = resolve(databasePath);
     this.#db = new DatabaseSync(this.#path);
-    this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
-    this.#migrate();
+    // A refused or failed open must release the file, or the user cannot
+    // replace it with a backup while the server is still running.
+    try {
+      this.#db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
+      this.#migrate();
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
     this.#db.exec("PRAGMA journal_mode = WAL;");
     this.#transaction(() => {
       this.#db

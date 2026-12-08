@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -4129,4 +4129,90 @@ test("a backup that starts during a write transaction on its source still comple
     copy.close();
     assert.ok(rows >= 300 + attempt, `copy ${attempt} has ${rows} rows`);
   }
+});
+
+function schemaSnapshot(databasePath) {
+  const inspect = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    return {
+      version: Number(
+        inspect.prepare("PRAGMA user_version").get().user_version,
+      ),
+      tables: inspect
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
+        )
+        .all()
+        .map((row) => row.name),
+      sessions: inspect
+        .prepare("SELECT id, quest_state_json FROM sessions ORDER BY id")
+        .all()
+        .map((row) => ({ ...row })),
+      messages: Number(
+        inspect.prepare("SELECT COUNT(*) AS count FROM messages").get().count,
+      ),
+    };
+  } finally {
+    inspect.close();
+  }
+}
+
+// Rollback safety: an older binary meets a newer file and the current binary
+// meets a file from a future release. Either way the open must fail without
+// touching the file, so the user can still go back to a matching binary.
+test("a database from a newer schema is refused and left untouched", (t) => {
+  const { db, databasePath } = withDb(t);
+  start(db);
+  db.close();
+  const raw = new DatabaseSync(databasePath);
+  raw.exec(`PRAGMA user_version = ${api.SCHEMA_VERSION + 1};`);
+  raw.close();
+  const before = schemaSnapshot(databasePath);
+
+  assert.throws(
+    () => new api.GameDatabase(databasePath),
+    (error) => error.code === "SCHEMA_VERSION",
+  );
+
+  // The refused file is released, so it can be swapped for a backup now.
+  renameSync(databasePath, `${databasePath}.refused`);
+  renameSync(`${databasePath}.refused`, databasePath);
+  assert.deepEqual(schemaSnapshot(databasePath), before);
+});
+
+test("a migration that fails part-way leaves the old schema and data in place", (t) => {
+  const { db, databasePath } = withDb(t);
+  const started = start(db);
+  const sessionId = started.session.value.id;
+  db.close();
+  // A v11 file whose session lost its quest snapshot while its quest ledger
+  // survived: the upgrade must stop, not invent state over the ledger.
+  const raw = new DatabaseSync(databasePath);
+  raw
+    .prepare(
+      `INSERT INTO quest_events (session_id, sequence, event_id, run_id, revision,
+        actor, source, evidence_json, visibility, known_by_json, occurred_at)
+       VALUES (?, 0, 'orphan-event', 'orphan-run', 0, 'player', 'player', '{}',
+        'public', '[]', '2026-12-08T00:00:00.000Z')`,
+    )
+    .run(sessionId);
+  raw
+    .prepare("UPDATE sessions SET quest_state_json = NULL WHERE id = ?")
+    .run(sessionId);
+  raw.exec("DROP TABLE world_events; PRAGMA user_version = 11;");
+  raw.close();
+  const before = schemaSnapshot(databasePath);
+  assert.equal(before.tables.includes("world_events"), false);
+
+  assert.throws(
+    () => new api.GameDatabase(databasePath),
+    (error) => error instanceof api.CorruptDatabaseError,
+  );
+  // The tables the upgrade would have created and the version bump roll back
+  // together, so the file still opens in a v11 binary.
+
+  // The refused file is released, so it can be swapped for a backup now.
+  renameSync(databasePath, `${databasePath}.refused`);
+  renameSync(`${databasePath}.refused`, databasePath);
+  assert.deepEqual(schemaSnapshot(databasePath), before);
 });

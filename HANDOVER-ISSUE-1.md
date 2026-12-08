@@ -134,3 +134,11 @@ Commit `999e68b` di `master`. Semua verifikasi offline; tidak ada panggilan prov
 - Nilai di luar rentang dipotong ke rentang; bentuk salah, nama ganda, dan daftar kelebihan ditolak. Kandidat lama tanpa field ini tetap terbaca dengan daftar kosong.
 - Lorebook tidak dihasilkan seed; itu tetap referensi pack eksternal.
 - Belum diverifikasi: apakah model sungguhan mengusulkan stats yang koheren.
+
+## 3-A7 rollback (8 Desember 2026)
+
+- Tidak ada commit dengan schema v10 (histori lompat dari v5 `4b0cf6b` ke v12 `afff81c`), jadi binary v10 tidak bisa dibangun ulang. Rollback dibuktikan dengan binary v12 asli.
+- Jalankan sekali di worktree scratchpad `afff81c` (node_modules lewat junction): kode v12 membuat DB berisi game, sesi, dan receipt start, lalu `backupTo()`. HEAD membuka DB live dan migrasi ke v14. Kode v12 menolak DB v14 (`SCHEMA_VERSION`, "lebih baru dari dukungan 12"), lalu membaca backup-nya: save identik dan receipt memutar ulang sesi yang sama. Worktree sudah dihapus.
+- Bug ditemukan dan diperbaiki: constructor `GameDatabase` yang gagal (schema lebih baru atau migrasi gagal) tidak menutup handle SQLite, sehingga di Windows file tetap terkunci dan tidak bisa diganti dengan backup selama server hidup.
+- Tes baru: DB schema lebih baru ditolak tanpa diubah, dan migrasi yang gagal di tengah tidak meninggalkan tabel atau versi baru.
+- Masih terbuka (keputusan pengguna): tidak ada snapshot otomatis sebelum migrasi in-place. Tanpa backup dari binary lama, tidak ada jalan kembali.
