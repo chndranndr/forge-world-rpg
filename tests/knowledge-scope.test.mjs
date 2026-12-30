@@ -293,7 +293,6 @@ function seedFacts(state) {
   );
 }
 
-/** Creates the fixture session on a fresh disposable DB and returns handles. */
 async function seedSession(t) {
   const dir = createDir(t);
   const dbPath = join(dir, "data.sqlite");
@@ -377,7 +376,6 @@ async function seedSession(t) {
   return { db, dbPath, dir, sessionId: session.id };
 }
 
-/** Returns the set of "WHO-WHAT" markers present in the serialized value. */
 function markersIn(value) {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return new Set(
@@ -795,7 +793,6 @@ test("scoped results are identical after exportSave->importSave and backupTo->re
     http: await probeHttp(t, original, "baseline"),
   };
 
-  // exportSave -> importSave into a second disposable DB.
   const bundle = JSON.parse(
     JSON.stringify(original.db.exportSave(original.sessionId)),
   );
@@ -825,7 +822,6 @@ test("scoped results are identical after exportSave->importSave and backupTo->re
   );
   assert.deepEqual(await probeHttp(t, importCtx, "imported"), baseline.http);
 
-  // backupTo -> restoreFrom into another disposable path.
   const backupDir = createDir(t);
   const backupPath = join(backupDir, "backup.sqlite");
   await original.db.backupTo(backupPath);

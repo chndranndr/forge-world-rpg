@@ -3108,7 +3108,6 @@ test("1-T2 & 1-A1: rejects permutations of deeply nested invalid effect payloads
     });
 
   const invalidPermutations = [
-    // Unknown effect type
     {
       narrative: "An unknown force moves.",
       effects: [{ type: "TELEPORT", target: "moon" }],
@@ -3357,7 +3356,6 @@ test("1-T7 & 1-A4: invalid responses exhaust repair attempts without switching m
     ),
     (error) => {
       assert.ok(error instanceof runtimeModule.NarratorResponseError);
-      // Must halt with actionable limit error after max repairs/requests
       assert.match(
         error.message,
         /Respons AI tidak dapat diperbaiki|setelah dua kali perbaikan/,
@@ -3370,7 +3368,6 @@ test("1-T7 & 1-A4: invalid responses exhaust repair attempts without switching m
   assert.ok(attempts.length >= 3 && attempts.length <= 4);
   assert.equal(attempts.length, fake.generated.length);
   assert.equal(requestedModels.length, attempts.length);
-  // Model never switched silently across any attempt
   assert.ok(requestedModels.length > 0);
   for (const model of requestedModels) {
     assert.equal(model, session.ai.model);
@@ -3438,7 +3435,6 @@ test("1-T8: narrative consistency when LLM claims effects that were rejected (re
     }),
   );
 
-  // Verify that rejected effects never committed the claimed narration to history or SQLite
   const currentSession = db.getSession(sessionId);
   assert.equal(currentSession.revision, initialRevision);
   const currentHistory = db.getHistory(sessionId);
@@ -3446,7 +3442,6 @@ test("1-T8: narrative consistency when LLM claims effects that were rejected (re
   for (const msg of currentHistory) {
     assert.doesNotMatch(msg.content, /pickpocketed 999 gold/);
   }
-  // Verify run status in SQLite is failed
   const recordedRun = db.getRun(sessionId, "req-rejected-narrative");
   assert.equal(recordedRun.status, "failed");
 });
@@ -3579,7 +3574,6 @@ test("1-A3: rejected effect repairs and same-key replay preserve committed state
         events: events(),
       };
       repairBody = _body;
-      // Repair succeeds with clean valid effect
       return jsonResponse(
         textReply(
           JSON.stringify({
@@ -3639,13 +3633,11 @@ test("1-A3: rejected effect repairs and same-key replay preserve committed state
 
   const sessionAfterCommit = db.getSession(sessionId);
   assert.equal(sessionAfterCommit.revision, initialRevision + 1);
-  // Resource non_existent_mana was never written
   assert.equal(sessionAfterCommit.state.resources.non_existent_mana, undefined);
   assert.equal(
     sessionAfterCommit.state.resources.yen,
     beforeState.resources.yen,
   );
-  // Trust increased by 1 exactly
   assert.equal(
     sessionAfterCommit.state.relationships.find((r) => r.npcId === "aiko")
       .values.trust,
@@ -3669,7 +3661,6 @@ test("1-A3: rejected effect repairs and same-key replay preserve committed state
   assert.equal(retriedRun.status, "committed");
   assert.deepEqual(retriedRun.result, committedRun.result);
 
-  // Session revision and history remain strictly unchanged after replay
   const sessionAfterReplay = db.getSession(sessionId);
   assert.equal(sessionAfterReplay.revision, initialRevision + 1);
   assert.deepEqual(sessionAfterReplay.state, sessionAfterCommit.state);

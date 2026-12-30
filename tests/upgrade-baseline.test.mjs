@@ -440,7 +440,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     },
   };
 
-  // Conflicting rival quest with exclusiveGroupId
   const rivalQuest = {
     version: 1,
     revision: 1,
@@ -534,7 +533,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     sessionA.revision,
   );
 
-  // Verify visibility isolation on Session A
   const nessaMemories = database
     .searchMemory(sessionAId, "ledger", "npc:market_stallholder")
     .filter((hit) => hit.kind === "fact");
@@ -578,7 +576,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
   };
   assertSecretVisibility(database, sessionAId);
 
-  // Run helper for session A
   const runA = async (requestId, work) => {
     const s = database.getSession(sessionAId);
     turnApi.startSessionRun(database, {
@@ -592,7 +589,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     return res;
   };
 
-  // Step 1: Accept the rival quest first on Session A
   await runA("run-accept-rival", {
     kind: "quest_command",
     command: { type: "accept", questId: "quest:rival-ford" },
@@ -612,7 +608,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     "Conflicting quest must be locked while rival is active",
   );
 
-  // Step 2: Dynamic quest conflict resolution via switch_side
   await runA("run-switch-to-ford", {
     kind: "quest_command",
     command: {
@@ -642,7 +637,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     "New quest must become active on switch_side",
   );
 
-  // Verify abandon consequence was applied to session world flags
   const sessionAfterSwitch = database.getSession(sessionAId);
   assert.equal(
     sessionAfterSwitch.state.world.flags["miller-abandoned"],
@@ -650,7 +644,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     "Abandon consequence must be committed to world flags",
   );
 
-  // Step 3: Advance Ferryman's branch (bar the ford) -> Stage divergence with mutual exclusion
   await runA("run-use-barricade", {
     kind: "item_use",
     itemId: "item:ford-barricade",
@@ -674,7 +667,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     true,
   );
 
-  // Step 4: Reconvergence stage completion via item use
   await runA("run-reconverge-eval", {
     kind: "item_use",
     itemId: "item:market-token",
@@ -698,7 +690,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     "Ford dispute quest must be completed",
   );
 
-  // Reward applied: initial coin 30 + 20 = 50
   const sessionACompleted = database.getSession(sessionAId);
   assert.equal(
     sessionACompleted.state.resources.coin,
@@ -758,7 +749,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
     fordProgressB.stages.map((stage) => [stage.stageId, stage.status]),
   );
 
-  // Step 5: Export save, portable save import comparison
   const exportedA = database.exportSave(sessionAId);
   assert.equal(exportedA.version, 4);
   assert.ok(
@@ -766,7 +756,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
       exportedA.quest.replayCoverage === "legacy-incomplete",
   );
 
-  // Import portable save into a fresh session
   const importedRecord = database.importSave(exportedA);
   const importedQuestState = database.getQuestSessionState(
     importedRecord.sessionId,
@@ -796,7 +785,6 @@ test("0-T2: conflicting quests with dynamic branch resolution, state divergence,
   );
   assertSecretVisibility(database, importedRecord.sessionId);
 
-  // Step 6: SQLite backup and restore comparison
   await database.backupTo(backupPath);
   const restoredDb = await databaseApi.GameDatabase.restoreFrom(
     backupPath,
