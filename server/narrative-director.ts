@@ -450,7 +450,7 @@ export function enqueueNarrativeDirectorTask<T>(
     }
   });
   activeDirectorRuns.set(sessionId, tracked);
-  return task;
+  return tracked;
 }
 
 export function scheduleNarrativeDirector(

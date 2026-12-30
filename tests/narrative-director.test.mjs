@@ -46,6 +46,64 @@ test.after(async () => {
   await vite?.close();
 });
 
+test("a handled director task failure does not leak a second rejection", async () => {
+  const sessionId = "director-rejection-test";
+  const failure = new Error("director task failed");
+  const result = directorRunner.enqueueNarrativeDirectorTask(
+    sessionId,
+    async () => {
+      throw failure;
+    },
+  );
+
+  await assert.rejects(result, (error) => error === failure);
+  // Let Node report any unhandled bookkeeping rejection before we enqueue again.
+  await new Promise((resolve) => setImmediate(resolve));
+  await directorRunner.awaitPendingDirectorRuns(sessionId);
+  assert.equal(
+    await directorRunner.enqueueNarrativeDirectorTask(
+      sessionId,
+      async () => "next",
+    ),
+    "next",
+  );
+});
+
+test(
+  "director failures do not break session queue ordering",
+  { timeout: 5000 },
+  async () => {
+    const queue = directorRunner.enqueueNarrativeDirectorTask;
+    const firstGate = Promise.withResolvers();
+    const secondGate = Promise.withResolvers();
+    const startedSecond = Promise.withResolvers();
+    const order = [];
+
+    const first = queue("busy-director", () => firstGate.promise);
+    const second = queue("busy-director", async () => {
+      order.push("second-start");
+      startedSecond.resolve();
+      await secondGate.promise;
+      order.push("second-end");
+    });
+    // A busy session does not block an unrelated one.
+    assert.equal(await queue("other-director", async () => 42), 42);
+    assert.deepEqual(order, []);
+
+    const failed = assert.rejects(first, /first failed/);
+    firstGate.reject(new Error("first failed"));
+    await failed;
+    await startedSecond.promise;
+    // Cleaning up the first task must not remove the still-active second one.
+    const third = queue("busy-director", async () => order.push("third"));
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ["second-start"]);
+    secondGate.resolve();
+    await Promise.all([second, third]);
+    assert.deepEqual(order, ["second-start", "second-end", "third"]);
+  },
+);
+
 function createDb(t) {
   const dir = mkdtempSync(join(tmpdir(), "fworld-director-"));
   const dbPath = join(dir, "data.sqlite");

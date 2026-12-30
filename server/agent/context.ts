@@ -224,6 +224,10 @@ export interface NarratorContextInput {
   /** Allocation policy; DEFAULT_CONTEXT_POLICY when absent. */
   contextPolicy?: ContextPolicy;
   effectContext?: EffectContext;
+  createTokenEstimator?: (
+    provider: ProviderId,
+    model: string,
+  ) => (chars: number) => TokenEstimate;
   estimateTokens?: (
     chars: number,
     provider: ProviderId,
@@ -648,6 +652,21 @@ function effectiveNarratorSystem(input: NarratorContextInput): string {
   return `${common}\n\n${EFFECT_CONTRACT_INSTRUCTIONS}\n\n${REGISTER_ITEM_INSTRUCTIONS}\n\n${NPC_REENCOUNTER_INSTRUCTIONS}\n\n${QUEST_OFFER_INSTRUCTIONS}\n\n${QUEST_INTENT_INSTRUCTIONS}`;
 }
 
+/** Call once per synchronous budgeting pass; a later tool/repair must see new observations. */
+export function estimatorForPass(
+  input: NarratorContextInput,
+): (chars: number) => TokenEstimate {
+  const { provider, model } = input.session.ai;
+  if (input.createTokenEstimator)
+    return input.createTokenEstimator(provider, model);
+  const estimate = input.estimateTokens;
+  if (estimate) return (chars) => estimate.call(input, chars, provider, model);
+  return (chars) => ({
+    approximateTokens: Math.ceil(chars / 4),
+    method: "chars-per-4",
+  });
+}
+
 export function buildNarratorContext(
   input: NarratorContextInput,
   discoveryHandlesByLoreId: ReadonlyMap<
@@ -1047,6 +1066,7 @@ export function buildNarratorContext(
       recentMessages,
     };
   };
+  const estimateTokens = estimatorForPass(input);
   let partitionExtra = 0;
   let partitionMeasured = false;
   const measure = () => {
@@ -1060,14 +1080,7 @@ export function buildNarratorContext(
       partitionMeasured = true;
     }
     const contextChars = system.length + prompt.length + partitionExtra;
-    const estimate = input.estimateTokens?.(
-      contextChars,
-      session.ai.provider,
-      session.ai.model,
-    ) ?? {
-      approximateTokens: Math.ceil(contextChars / 4),
-      method: "chars-per-4",
-    };
+    const estimate = estimateTokens(contextChars);
     return { prompt, contextChars, ...estimate };
   };
   const sections: ContextTelemetry["sections"] = {};
@@ -1522,14 +1535,7 @@ export function buildNarratorContext(
       measured.prompt.length,
       stablePrompt.length + dynamicPrompt.length,
     ) + system.length;
-  const finalEstimate = input.estimateTokens?.(
-    logicalChars,
-    session.ai.provider,
-    session.ai.model,
-  ) ?? {
-    approximateTokens: Math.ceil(logicalChars / 4),
-    method: "chars-per-4",
-  };
+  const finalEstimate = estimateTokens(logicalChars);
   const telemetry: ContextTelemetry = {
     contextChars: logicalChars,
     approximateTokens: finalEstimate.approximateTokens,
@@ -1625,15 +1631,7 @@ export function buildNarratorRepair(
   };
   let candidate = { ...base, recentMessages: recent, correction };
   let prompt = JSON.stringify(candidate);
-  const estimate = (chars: number) =>
-    input.estimateTokens?.(
-      chars,
-      input.session.ai.provider,
-      input.session.ai.model,
-    ) ?? {
-      approximateTokens: Math.ceil(chars / 4),
-      method: "chars-per-4",
-    };
+  const estimate = estimatorForPass(input);
   let contextChars = system.length + prompt.length;
   let tokenResult = estimate(contextChars);
   while (

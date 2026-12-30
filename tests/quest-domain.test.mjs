@@ -1669,7 +1669,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
     const session = started.session.value;
     const sessionId = session.id;
 
-    // Start run-1 with accept command
     const run1Id = "req-accept-quest";
     db.startRun({
       sessionId,
@@ -1730,7 +1729,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
 
     assert.equal(committed1.session.revision, started.session.revision + 1);
 
-    // Duplicate request ID replay: committing the identical result with same requestId must succeed idempotently
     const replay = db.commitRun(sessionId, run1Id, {
       state: session.state,
       messages: run1Messages,
@@ -1739,7 +1737,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
     });
     assert.equal(replay.session.revision, committed1.session.revision);
 
-    // Duplicate request ID with differing result or payload must throw ConflictError
     assert.throws(
       () =>
         db.commitRun(sessionId, run1Id, {
@@ -1750,8 +1747,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
       /ConflictError|telah commit/i,
     );
 
-    // Now attempt a conflicting stage completion run:
-    // Stage alpha and stage beta both marked completed (violating stage exclusion constraint)
     const run2Id = "req-conflicting-stages";
     db.startRun({
       sessionId,
@@ -1774,7 +1769,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
     );
     assert.ok(questProgress);
 
-    // Manually construct conflicting stages where both mutually exclusive stages are marked completed
     questProgress.stages[0].status = "completed";
     questProgress.stages[0].completedAtSequence =
       currentQuestState.lastSequence + 1;
@@ -1782,7 +1776,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
     questProgress.stages[1].completedAtSequence =
       currentQuestState.lastSequence + 1;
 
-    // Attempting to commit this invalid conflicting stage snapshot must fail validation and roll back
     assert.throws(
       () =>
         db.commitRun(sessionId, run2Id, {
@@ -1825,7 +1818,6 @@ test("3-A3: conflicting stage completion and duplicate request ID safety with ro
       /inconsistent excluded stages|ValidationError/i,
     );
 
-    // Rollback verification: session revision, history, and quest state remain untouched
     assert.equal(
       db.getSession(sessionId).revision,
       committed1.session.revision,

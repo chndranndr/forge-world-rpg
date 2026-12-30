@@ -580,7 +580,6 @@ export function recallMemory(
   const hits: MemoryRecallHit[] = [];
   const seenKeys = new Set<string>();
 
-  // 1. Search raw memory notes via FTS5 first for exact recall of older events (e.g., turn 50 at turn 500)
   if (ftsQuery) {
     const noteRows = db
       .prepare(
@@ -600,7 +599,6 @@ export function recallMemory(
       )
       .all(ftsQuery, sessionId, options.audienceId, limit * 3) as SqlRow[];
 
-    // Find matching leaf node id if already built
     const leafNodeStmt = db.prepare(
       "SELECT id FROM memory_tree_nodes WHERE session_id = ? AND scope_key = ? AND level = 0 AND leaf_note_id = ?",
     );
@@ -645,7 +643,6 @@ export function recallMemory(
       });
     }
 
-    // 2. Also search compressed summary tree nodes via FTS5
     const nodeRows = db
       .prepare(
         `SELECT t.*, bm25(memory_tree_nodes_fts) AS rank
@@ -693,7 +690,6 @@ export function recallMemory(
     }
   }
 
-  // Fallback substring scan for entity IDs or partial tokens if FTS returned < limit
   if (hits.length < limit && (entitySet.size > 0 || queryTerms.length > 0)) {
     const candidateRows = db
       .prepare(

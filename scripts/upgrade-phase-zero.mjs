@@ -1893,10 +1893,6 @@ function runChoices(observation) {
     : null;
 }
 
-// ponytail: visibility is checked by exact fact text in the serialized
-// request, not by a structured context diff. The fixture facts are unique
-// enough for this to be reliable; switch to a context audit if facts become
-// generated or share substrings.
 function requestText(observation) {
   return observation.requests
     .map((body) => (body === undefined ? "" : JSON.stringify(body)))
