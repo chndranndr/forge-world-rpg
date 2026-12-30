@@ -634,9 +634,9 @@ export function createNarratorHarness(input: {
                     ...(leaf.superseded ? { superseded: true } : {}),
                   })),
               };
+              const maxZoomChars = availableToolChars();
               while (
-                JSON.stringify(payload).length >
-                  Math.min(MAX_MEMORY_CHARS, availableToolChars()) &&
+                JSON.stringify(payload).length > maxZoomChars &&
                 (payload.leaves.length > 0 || payload.children.length > 0)
               ) {
                 if (payload.leaves.length > 0) payload.leaves.pop();

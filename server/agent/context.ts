@@ -660,7 +660,7 @@ export function estimatorForPass(
   if (input.createTokenEstimator)
     return input.createTokenEstimator(provider, model);
   const estimate = input.estimateTokens;
-  if (estimate) return (chars) => estimate(chars, provider, model);
+  if (estimate) return (chars) => estimate.call(input, chars, provider, model);
   return (chars) => ({
     approximateTokens: Math.ceil(chars / 4),
     method: "chars-per-4",

@@ -1580,6 +1580,121 @@ test("memory results share a bounded envelope across repeated searches", async (
   assert.ok(first.length + second.length <= 5);
 });
 
+test("legacy context estimators keep their input receiver", () => {
+  let calls = 0;
+  const input = makeInput({
+    estimateTokens(chars, provider, model) {
+      assert.equal(this, input);
+      assert.equal(provider, this.session.ai.provider);
+      assert.equal(model, this.session.ai.model);
+      calls++;
+      return { approximateTokens: Math.ceil(chars / 3), method: "legacy" };
+    },
+  });
+  const { telemetry } = contextModule.buildNarratorContext(input);
+  assert.ok(calls > 0);
+  assert.equal(
+    telemetry.approximateTokens,
+    Math.ceil(telemetry.contextChars / 3),
+  );
+  assert.equal(telemetry.tokenEstimateMethod, "legacy");
+});
+
+test("zoom trims to the current token budget with one sizing snapshot and a fresh admission snapshot", async () => {
+  const { createNarratorHarness } = await server.ssrLoadModule(
+    "/server/agent/harness.ts",
+  );
+  const input = makeInput();
+  const initial = contextModule.buildNarratorContext(input).telemetry;
+  const tokenLimit = initial.contextChars + 2000;
+  const node = {
+    id: "root",
+    level: 1,
+    sourceFromSeq: 0,
+    sourceToSeq: 15,
+    summary: "root",
+    visibility: "public",
+    knownBy: [],
+  };
+  const children = Array.from({ length: 8 }, (_, i) => ({
+    ...node,
+    id: `c${i}`,
+    level: 0,
+    summary: "c".repeat(400),
+  }));
+  const leaves = children.map((child, i) => ({
+    ...child,
+    id: `l${i}`,
+    category: "event",
+    content: "l".repeat(350),
+  }));
+  let charsPerToken = 4;
+  const snapshots = [];
+  const harness = createNarratorHarness({
+    input: {
+      ...input,
+      contextPolicy: {
+        ...contextModule.DEFAULT_CONTEXT_POLICY,
+        maxContextTokens: tokenLimit,
+      },
+      createTokenEstimator() {
+        const ratio = charsPerToken;
+        snapshots.push(ratio);
+        return (chars) => ({
+          approximateTokens: Math.ceil(chars / ratio),
+          method: "fixture",
+        });
+      },
+    },
+    searchMemory: async () => [],
+    zoomMemory: () => ({ node, children, leaves }),
+    signal: new AbortController().signal,
+  });
+  const before = harness.getTelemetry();
+  // A new observation arrived after building the initial narrator context.
+  charsPerToken = 1;
+  const result = await harness.tools.zoom_memory.execute({ nodeId: "root" });
+  assert.deepEqual(snapshots, [4, 1, 1]);
+  const projected = children.map(
+    ({ id, level, sourceFromSeq, sourceToSeq, summary }) => ({
+      nodeId: id,
+      level,
+      sourceFromSeq,
+      sourceToSeq,
+      summary,
+      canZoom: false,
+    }),
+  );
+  assert.deepEqual(result, {
+    node: {
+      nodeId: "root",
+      level: 1,
+      sourceFromSeq: 0,
+      sourceToSeq: 15,
+      summary: "root",
+    },
+    children: projected.slice(0, 3),
+    leaves: [],
+  });
+  const chars = JSON.stringify(result).length;
+  assert.ok(before.contextChars + chars <= tokenLimit);
+  assert.ok(
+    before.contextChars +
+      JSON.stringify({ ...result, children: projected.slice(0, 4) }).length >
+      tokenLimit,
+  );
+  assert.deepEqual(harness.getTelemetry(), {
+    ...before,
+    contextChars: before.contextChars + chars,
+    approximateTokens: before.contextChars + chars,
+    sections: {
+      ...before.sections,
+      toolResults: { chars, count: 1, omitted: 0 },
+    },
+    toolCalls: 1,
+  });
+});
+
 test("failed result inclusion restores the reserved memory budget", async () => {
   const { createNarratorHarness } = await server.ssrLoadModule(
     "/server/agent/harness.ts",
