@@ -1280,7 +1280,6 @@ test("3-A1 & 3-A2: rescue, robbery, and betrayal quest state transitions and con
   assert.equal(db.getSession(heroSessionId).state.resources.health, 15);
   assert.equal(db.getSession(heroSessionId).state.attributes.courage, 7);
 
-  // 1. Accept rescue quest
   await run("accept-rescue", {
     kind: "quest_command",
     command: { type: "accept", questId: "rescue-captive" },
@@ -1296,7 +1295,6 @@ test("3-A1 & 3-A2: rescue, robbery, and betrayal quest state transitions and con
     "locked",
   );
 
-  // 2. Advance rescue stage 1 via generic item_use
   await run("use-cell-key", { kind: "item_use", itemId: "cell-key" });
   questState = db.getQuestSessionState(sessionId);
   assert.equal(
@@ -1310,7 +1308,6 @@ test("3-A1 & 3-A2: rescue, robbery, and betrayal quest state transitions and con
     "active",
   );
 
-  // 3. Betrayal / side switch: switch from rescue to vault robbery
   await run("betray-rescue-for-robbery", {
     kind: "quest_command",
     command: {
@@ -1330,11 +1327,9 @@ test("3-A1 & 3-A2: rescue, robbery, and betrayal quest state transitions and con
   assert.equal(rescueProgress?.status, "abandoned");
   assert.equal(robberyProgress?.status, "active");
 
-  // Abandon consequence of rescue quest was applied
   let session = db.getSession(sessionId);
   assert.equal(session.state.world.flags["escape-blocked"], true);
 
-  // 4. Complete robbery quest
   await run("use-lockpick", { kind: "item_use", itemId: "lockpick" });
   questState = db.getQuestSessionState(sessionId);
   assert.equal(
@@ -1345,7 +1340,6 @@ test("3-A1 & 3-A2: rescue, robbery, and betrayal quest state transitions and con
   assert.equal(session.state.resources.gold, 50);
   assert.equal(session.state.resources.bounty, 20);
 
-  // 5. Verify persistence across export/save and db reload
   const saved = db.exportSave(sessionId);
   assert.equal(saved.version, 4);
   assert.equal(saved.quest.replayCoverage, "complete");
@@ -1379,7 +1373,6 @@ test("3-A1 & 3-A2: rescue, robbery, and betrayal quest state transitions and con
     "completed",
   );
 
-  // Portable save import
   const imported = db.importSave(saved);
   const importedQuestState = db.getQuestSessionState(imported.sessionId);
   const importedSession = db.getSession(imported.sessionId);
@@ -1768,11 +1761,6 @@ test("3-A5: alternate-solution quest completion fixture fulfilling a stage via a
     { itemId: "coin-pouch", quantity: 1 },
   ];
 
-  // Multi-solution infiltration quest with 3 mutually exclusive solution paths:
-  // Path A: brute force (sledgehammer)
-  // Path B: tech/stealth (keycard)
-  // Path C: bribery (coin pouch)
-  // Converging on an exit gate
   const multiPathQuest = authoredQuest("infiltrate-facility", {
     title: "Infiltrate the Facility",
     stages: [
@@ -1860,7 +1848,6 @@ test("3-A5: alternate-solution quest completion fixture fulfilling a stage via a
     command: { type: "accept", questId: "infiltrate-facility" },
   });
 
-  // Player chooses alternative domain path B: tech keycard swipe
   await run("use-keycard", { kind: "item_use", itemId: "keycard" });
 
   const questState = db.getQuestSessionState(sessionId);
@@ -1869,7 +1856,6 @@ test("3-A5: alternate-solution quest completion fixture fulfilling a stage via a
   );
   assert.ok(progress);
 
-  // Stage statuses: path-tech-stealth is completed, competing paths are skipped, reconvergent stage is completed
   const stageStatuses = Object.fromEntries(
     progress.stages.map((stage) => [stage.stageId, stage.status]),
   );
@@ -1879,7 +1865,6 @@ test("3-A5: alternate-solution quest completion fixture fulfilling a stage via a
   assert.equal(stageStatuses["reach-terminal"], "completed");
   assert.equal(progress.status, "completed");
 
-  // Reward was applied
   assert.equal(db.getSession(sessionId).state.resources.health, 14);
 
   const bruteSessionId = "multi-solution-brute-session";
@@ -1925,7 +1910,6 @@ test("3-A5: alternate-solution quest completion fixture fulfilling a stage via a
   );
   assert.equal(db.getSession(bruteSessionId).state.resources.health, 14);
 
-  // Survives export and save reload
   const exported = db.exportSave(sessionId);
   assert.equal(exported.quest.replayCoverage, "complete");
   const imported = db.importSave(exported);

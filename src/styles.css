@@ -1,4 +1,3 @@
-/* Fworld design system — source-backed cinematic shell and paper workshop. */
 @font-face {
   font-family: "Newsreader";
   src: url("./assets/fonts/newsreader-normal-400-600.woff2") format("woff2");
@@ -269,10 +268,6 @@ button:disabled {
   outline-offset: 3px;
 }
 
-/* ==========================================================================
-   Navigation rail
-   ========================================================================== */
-
 .rail {
   position: sticky;
   top: 0;
@@ -454,10 +449,6 @@ button:disabled {
   margin-right: 7px;
 }
 
-/* ==========================================================================
-   Main column and page header
-   ========================================================================== */
-
 .main {
   width: min(var(--app-max), 100%);
   margin: 0 auto;
@@ -512,10 +503,6 @@ button:disabled {
   background: var(--surface2);
   color: var(--fg);
 }
-
-/* ==========================================================================
-   Shared atoms
-   ========================================================================== */
 
 .primary {
   min-height: 46px;
@@ -592,10 +579,6 @@ label.button:hover {
   clip-path: inset(50%);
   white-space: nowrap;
 }
-
-/* ==========================================================================
-   Library
-   ========================================================================== */
 
 .feature {
   display: grid;
@@ -1009,10 +992,6 @@ label.button:hover {
   min-height: 38px;
   padding: 0 10px;
 }
-
-/* ==========================================================================
-   Session: story stage, tabs, composer, history, panels
-   ========================================================================== */
 
 .session-view {
   min-width: 0;
@@ -1429,10 +1408,6 @@ label.button:hover {
   text-align: right;
 }
 
-/* ==========================================================================
-   Narrative markdown
-   ========================================================================== */
-
 .story-prose {
   max-width: 70ch;
   font: 19px/1.75 var(--display);
@@ -1549,10 +1524,6 @@ label.button:hover {
   border-top: 1px solid var(--line);
   margin: 1.8em 0;
 }
-
-/* ==========================================================================
-   Field notes drawer
-   ========================================================================== */
 
 .notes-desktop {
   position: sticky;
@@ -2153,7 +2124,6 @@ label.button:hover {
   }
 }
 
-/* Dark editor surface. */
 .editor-workshop {
   color-scheme: dark;
   min-width: 0;
@@ -2505,10 +2475,6 @@ dialog .row {
   margin-top: 16px;
 }
 
-/* ==========================================================================
-   Large text preference
-   ========================================================================== */
-
 html[data-text-size="large"] .narration .story-prose,
 html[data-text-size="large"] .scene .story-prose {
   font-size: 22px;
@@ -2517,10 +2483,6 @@ html[data-text-size="large"] .scene .story-prose {
 html[data-text-size="large"] .message .story-prose {
   font-size: 20px;
 }
-
-/* ==========================================================================
-   Responsive contract
-   ========================================================================== */
 
 @media (max-width: 1199px) {
   body {
@@ -3363,7 +3325,6 @@ html[data-text-size="large"] .message .story-prose {
     opacity: 1;
   }
 }
-/* Editor workspace: section rail, bounded form, and optional live preview. */
 .main:has(.editor-workshop) {
   width: 100%;
   max-width: none;
