@@ -1102,6 +1102,11 @@ test("scoped history, extractive summaries, and telemetry remain idempotent and 
       }),
     api.ValidationError,
   );
+  const beforeUsage = db.createTokenEstimator("gemini", "gemini-upgrade-test");
+  assert.deepEqual(beforeUsage(100), {
+    approximateTokens: 25,
+    method: "chars-per-4",
+  });
   db.finishAiRequest(aiAttempt.id, {
     status: "succeeded",
     usage: { inputTokens: 20, outputTokens: 5, totalTokens: 25 },

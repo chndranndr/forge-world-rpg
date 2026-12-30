@@ -360,3 +360,38 @@ test("required context is bounded only by policy and never silently trimmed", ()
     (error) => error instanceof contextModule.NarratorContextError,
   );
 });
+
+test("snapshot-based sizing preserves scoped selection, ordering and budget decisions", () => {
+  const session = makeSession({ npcs: 32, facts: 16, flags: 80 });
+  const options = {
+    session,
+    history: makeHistory(300),
+    lore: makeLore(24),
+    storySummaries: makeSummaries(16),
+  };
+  const estimate = (chars) => ({
+    approximateTokens: Math.ceil((chars * 7) / 19),
+    method: "fixture-ratio",
+  });
+  const full = build({ ...options, estimateTokens: estimate });
+  const maxContextTokens = full.telemetry.approximateTokens - 128;
+  let reads = 0;
+  const limited = {
+    ...options,
+    contextPolicy: { ...POLICY(), maxContextTokens },
+  };
+  const expected = build({ ...limited, estimateTokens: estimate });
+  const actual = build({
+    ...limited,
+    createTokenEstimator(provider, model) {
+      reads++;
+      assert.equal(provider, session.ai.provider);
+      assert.equal(model, session.ai.model);
+      return estimate;
+    },
+  });
+  assert.equal(reads, 1);
+  assert.notEqual(expected.prompt, full.prompt);
+  assert.ok(actual.telemetry.approximateTokens <= maxContextTokens);
+  assert.deepEqual(actual, expected);
+});

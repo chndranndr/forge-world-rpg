@@ -6990,6 +6990,14 @@ export class GameDatabase {
     model: string,
   ): { approximateTokens: number; method: string } {
     assertTokenCount(chars, "chars");
+    return this.createTokenEstimator(provider, model)(chars);
+  }
+
+  /** Snapshot calibration for one synchronous sizing pass; never cache across awaits. */
+  createTokenEstimator(
+    provider: AiConfig["provider"],
+    model: string,
+  ): (chars: number) => { approximateTokens: number; method: string } {
     if (
       (provider !== "gemini" &&
         provider !== "openrouter" &&
@@ -7019,13 +7027,18 @@ export class GameDatabase {
       .get(provider, model) as SqlRow;
     const observedChars = Number(observed.chars ?? 0);
     const observedTokens = Number(observed.tokens ?? 0);
-    if (observedChars > 0 && observedTokens > 0) {
-      return {
-        approximateTokens: Math.ceil((chars * observedTokens) / observedChars),
-        method: "observed-ratio",
-      };
-    }
-    return { approximateTokens: Math.ceil(chars / 4), method: "chars-per-4" };
+    return (chars) => {
+      assertTokenCount(chars, "chars");
+      if (observedChars > 0 && observedTokens > 0) {
+        return {
+          approximateTokens: Math.ceil(
+            (chars * observedTokens) / observedChars,
+          ),
+          method: "observed-ratio",
+        };
+      }
+      return { approximateTokens: Math.ceil(chars / 4), method: "chars-per-4" };
+    };
   }
 
   searchMemory(

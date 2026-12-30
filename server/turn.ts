@@ -546,8 +546,8 @@ async function runStarted(
               },
             }
           : {}),
-        estimateTokens: (chars, provider, model) =>
-          db.estimateTokens(chars, provider, model),
+        createTokenEstimator: (provider, model) =>
+          db.createTokenEstimator(provider, model),
         onContext: (telemetry) =>
           db.saveContextTelemetry(session.id, input.requestId, telemetry),
         searchMemory: knowledge.searchMemory,

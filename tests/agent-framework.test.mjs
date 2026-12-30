@@ -1589,10 +1589,14 @@ test("failed result inclusion restores the reserved memory budget", async () => 
   const harness = createNarratorHarness({
     input: makeInput({
       playerAction: "I ask Aiko.",
-      estimateTokens: (chars) => ({
-        approximateTokens: rejectResult ? 1_000_000 : Math.ceil(chars / 4),
-        method: "fixture",
-      }),
+      // A completed observation can change calibration while a tool awaits I/O.
+      createTokenEstimator() {
+        const overflow = rejectResult;
+        return (chars) => ({
+          approximateTokens: overflow ? 1_000_000 : Math.ceil(chars / 4),
+          method: "fixture",
+        });
+      },
     }),
     searchMemory: async (_query, options) => {
       limits.push(options.limit);

@@ -23,6 +23,7 @@ import type { NarratorDraft } from "../agent.js";
 import {
   buildNarratorContext,
   buildNarratorRepair,
+  estimatorForPass,
   npcContext,
   selectPrincipalNpc,
   type NarratorContextInput,
@@ -408,13 +409,8 @@ export function createNarratorHarness(input: {
   const policy = runInput.contextPolicy ?? DEFAULT_CONTEXT_POLICY;
   const baseContextChars = context.telemetry.contextChars;
   let toolContextChars = 0;
-  const estimateContext = (chars: number) =>
-    input.input.estimateTokens?.(
-      chars,
-      session.ai.provider,
-      session.ai.model,
-    ) ?? { approximateTokens: Math.ceil(chars / 4), method: "chars-per-4" };
   const availableToolChars = () => {
+    const estimateContext = estimatorForPass(runInput);
     let low = 0;
     let high = Math.max(
       0,
@@ -441,7 +437,7 @@ export function createNarratorHarness(input: {
   const includeToolResult = <T>(value: T): T => {
     const resultChars = JSON.stringify(value).length;
     const contextChars = baseContextChars + toolContextChars + resultChars;
-    const estimate = estimateContext(contextChars);
+    const estimate = estimatorForPass(runInput)(contextChars);
     const telemetry: ContextTelemetry = {
       ...contextTelemetry,
       contextChars,
